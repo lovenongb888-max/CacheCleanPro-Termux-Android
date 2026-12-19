@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# CacheClean Pro - no root, safe Termux-only cleanup
+# CacheClean Pro - safe Termux-only cleanup; no root required.
 set -u
 
 BLUE='\033[1;34m'
@@ -52,6 +52,11 @@ open_app_settings() {
     echo "คำสั่ง am ไม่พร้อมใช้งาน"
   fi
 }
+
+case "${1:-}" in
+  --clean) clean_termux; exit 0 ;;
+  --scan) show_scan; exit 0 ;;
+esac
 
 while true; do
   clear 2>/dev/null || true
