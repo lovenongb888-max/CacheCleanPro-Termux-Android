@@ -27,6 +27,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import rikka.shizuku.Shizuku
+import kotlin.concurrent.thread
 import java.util.concurrent.TimeUnit
 
 class MainActivity : android.app.Activity() {
@@ -69,6 +71,8 @@ class MainActivity : android.app.Activity() {
         page.addView(makeButton("สแกนแคชของ CacheClean Pro") { scanOwnCache() })
         page.addView(makeButton("ล้างแคชของแอปนี้") { cleanOwnCache() })
         page.addView(makeButton("ล้างไฟล์แคชผ่าน Termux") { cleanThroughTermux() })
+        page.addView(makeButton("เชื่อมต่อ / ขอสิทธิ์ Shizuku") { connectShizuku() })
+        page.addView(makeButton("ล้างแคชแอปอื่นผ่าน Shizuku") { confirmShizukuCleanup() })
         page.addView(makeButton("จัดการแคชแอปอื่นใน Android") { openStorageSettings() })
         page.addView(makeButton("จัดการแคช Chrome") { openAppDetails("com.android.chrome") })
         page.addView(makeButton("จัดการแคช Samsung Internet") { openAppDetails("com.sec.android.app.sbrowser") })
@@ -119,6 +123,75 @@ class MainActivity : android.app.Activity() {
         status.text = "ล้างแคชของแอปนี้แล้ว\nคืนพื้นที่ประมาณ ${formatBytes(freed)}\nแนะนำให้รีสตาร์ตเครื่องเมื่อสะดวก"
         Toast.makeText(this, "ทำความสะอาดเสร็จแล้ว", Toast.LENGTH_SHORT).show()
         showCleanupDialog(freed)
+    }
+
+    private fun connectShizuku() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                status.text = "ยังไม่พบ Shizuku ที่กำลังทำงาน กรุณาเปิด Shizuku และเริ่มบริการผ่าน Wireless Debugging"
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/")))
+                return
+            }
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                status.text = "เชื่อมต่อ Shizuku แล้ว และได้รับอนุญาต"
+            } else {
+                Shizuku.requestPermission(2026)
+                status.text = "กำลังขออนุญาต Shizuku กรุณากดยอมรับในหน้าต่างที่แสดง"
+            }
+        } catch (e: Exception) {
+            status.text = "เชื่อมต่อ Shizuku ไม่สำเร็จ: ${e.message}"
+        }
+    }
+
+    private fun confirmShizukuCleanup() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                AlertDialog.Builder(this)
+                    .setTitle("ยังไม่ได้เปิด Shizuku")
+                    .setMessage("เปิด Shizuku และเริ่มบริการผ่าน Wireless Debugging ก่อน จากนั้นกลับมากดเชื่อมต่อ / ขอสิทธิ์")
+                    .setPositiveButton("ไปที่ Shizuku") { _, _ ->
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/")))
+                    }
+                    .setNegativeButton("ปิด", null).show()
+                return
+            }
+            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                connectShizuku()
+                return
+            }
+            AlertDialog.Builder(this)
+                .setTitle("ล้างแคชแอปอื่นด้วย Shizuku")
+                .setMessage("จะขอให้ Android จัดการลดขนาดแคชของแอปต่าง ๆ ผ่านคำสั่งระบบ pm trim-caches โดยใช้สิทธิ์ Shell จาก Shizuku\n\nระบบเป็นผู้เลือกแคชที่ลบได้ ไม่รับประกันว่าจะลบได้ทุกแอปหรือได้พื้นที่ตามต้องการ และอาจแตกต่างตาม Android / Samsung One UI\n\nไม่ใช้คำสั่งลบข้อมูลแอป (clear data) และไม่แตะรูปภาพหรือเอกสาร")
+                .setNegativeButton("ยกเลิก", null)
+                .setPositiveButton("ยืนยันล้างแคช") { _, _ -> runShizukuTrim() }
+                .show()
+        } catch (e: Exception) {
+            status.text = "ตรวจสอบ Shizuku ไม่สำเร็จ: ${e.message}"
+        }
+    }
+
+    private fun runShizukuTrim() {
+        status.text = "กำลังส่งคำสั่งให้ Android จัดการแคช กรุณารอสักครู่..."
+        thread(name = "ShizukuCacheTrim") {
+            try {
+                val process = Shizuku.newProcess(arrayOf("sh", "-c", "pm trim-caches 1G"), null, null)
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                val error = process.errorStream.bufferedReader().use { it.readText() }
+                val code = process.waitFor()
+                process.destroy()
+                runOnUiThread {
+                    status.text = if (code == 0) {
+                        "ส่งคำสั่งจัดการแคชสำเร็จ\n${output.ifBlank { "Android ประมวลผลคำสั่งแล้ว" }}\nตรวจสอบพื้นที่จัดเก็บอีกครั้งเพื่อดูผล"
+                    } else {
+                        "Android ปฏิเสธหรือไม่รองรับคำสั่งนี้ (รหัส $code)\n${error.ifBlank { output }}"
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "สั่งล้างแคชผ่าน Shizuku ไม่สำเร็จ: ${e.message}\nตรวจสอบว่า Shizuku ยังทำงานและได้รับอนุญาต"
+                }
+            }
+        }
     }
 
     private fun cleanThroughTermux() {
