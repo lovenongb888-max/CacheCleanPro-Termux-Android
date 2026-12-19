@@ -38,7 +38,7 @@ clean_termux() {
   echo "กำลังล้างไฟล์ชั่วคราวของ Termux..."
   find "$PREFIX/tmp" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
   find "$HOME/.cache" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
-  pkg clean -y >/dev/null 2>&1 || true
+  pkg clean >/dev/null 2>&1 || true
   after=$(( $(bytes_in_dir "$PREFIX/tmp") + $(bytes_in_dir "$HOME/.cache") ))
   echo -e "${GREEN}เสร็จแล้ว${RESET} (พื้นที่ที่คืนได้โดยประมาณ: $(human "$((before-after))"))"
 }
