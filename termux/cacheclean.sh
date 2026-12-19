@@ -1,0 +1,80 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# CacheClean Pro - no root, safe Termux-only cleanup
+set -u
+
+BLUE='\033[1;34m'
+GREEN='\033[1;32m'
+YELLOW='\033[1;33m'
+RESET='\033[0m'
+
+bytes_in_dir() {
+  local p="$1"
+  if [ -d "$p" ]; then du -sk "$p" 2>/dev/null | awk '{print $1*1024}'; else echo 0; fi
+}
+
+human() {
+  awk -v b="${1:-0}" 'BEGIN {
+    if (b >= 1073741824) printf "%.2f GB", b/1073741824;
+    else if (b >= 1048576) printf "%.2f MB", b/1048576;
+    else if (b >= 1024) printf "%.2f KB", b/1024;
+    else printf "%d B", b;
+  }'
+}
+
+show_scan() {
+  echo
+  echo -e "${BLUE}ผลการตรวจสอบไฟล์ชั่วคราวของ Termux${RESET}"
+  for p in "$PREFIX/tmp" "$HOME/.cache"; do
+    printf ' • %-24s %s\n' "$p" "$(human "$(bytes_in_dir "$p")")"
+  done
+  echo " • cache ของแพ็กเกจ: จัดการด้วย pkg clean"
+  echo
+  echo -e "${YELLOW}หมายเหตุ: ไม่สามารถสแกน/ลบ private cache ของแอปอื่นได้โดยไม่มีสิทธิ์ Android เพิ่มเติม${RESET}"
+}
+
+clean_termux() {
+  local before after
+  before=$(( $(bytes_in_dir "$PREFIX/tmp") + $(bytes_in_dir "$HOME/.cache") ))
+  echo "กำลังล้างไฟล์ชั่วคราวของ Termux..."
+  find "$PREFIX/tmp" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
+  find "$HOME/.cache" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
+  pkg clean -y >/dev/null 2>&1 || true
+  after=$(( $(bytes_in_dir "$PREFIX/tmp") + $(bytes_in_dir "$HOME/.cache") ))
+  echo -e "${GREEN}เสร็จแล้ว${RESET} (พื้นที่ที่คืนได้โดยประมาณ: $(human "$((before-after))"))"
+}
+
+open_app_settings() {
+  local package="$1"
+  if command -v am >/dev/null 2>&1; then
+    am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d "package:$package" >/dev/null 2>&1 \
+      && echo "เปิดหน้าตั้งค่าแอปแล้ว" || echo "เปิดหน้าตั้งค่าไม่สำเร็จ"
+  else
+    echo "คำสั่ง am ไม่พร้อมใช้งาน"
+  fi
+}
+
+while true; do
+  clear 2>/dev/null || true
+  echo -e "${BLUE}====================================${RESET}"
+  echo -e "${GREEN}       CacheClean Pro - Termux${RESET}"
+  echo -e "${BLUE}====================================${RESET}"
+  echo "1) ตรวจสอบขนาดไฟล์ชั่วคราว"
+  echo "2) ล้างไฟล์ชั่วคราวของ Termux"
+  echo "3) เปิดหน้าจัดการพื้นที่ Chrome"
+  echo "4) เปิดหน้าจัดการพื้นที่ Samsung Internet"
+  echo "5) เปิดหน้าจัดการพื้นที่ Firefox"
+  echo "0) ออกจากโปรแกรม"
+  echo
+  read -r -p "เลือกเมนู: " choice
+  case "$choice" in
+    1) show_scan; read -r -p "กด Enter เพื่อกลับ..." _ ;;
+    2) show_scan; read -r -p "ยืนยันล้างไฟล์ของ Termux? (y/N): " ok
+       case "$ok" in y|Y) clean_termux ;; *) echo "ยกเลิกแล้ว" ;; esac
+       read -r -p "กด Enter เพื่อกลับ..." _ ;;
+    3) open_app_settings com.android.chrome; sleep 1 ;;
+    4) open_app_settings com.sec.android.app.sbrowser; sleep 1 ;;
+    5) open_app_settings org.mozilla.firefox; sleep 1 ;;
+    0) exit 0 ;;
+    *) echo "เมนูไม่ถูกต้อง"; sleep 1 ;;
+  esac
+done
