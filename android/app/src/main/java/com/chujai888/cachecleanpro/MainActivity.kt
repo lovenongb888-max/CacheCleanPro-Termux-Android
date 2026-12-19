@@ -20,6 +20,8 @@ import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -38,7 +40,7 @@ class MainActivity : android.app.Activity() {
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 36, 28, 28)
+            setPadding(28, 24, 28, 28)
             setBackgroundColor(0xFFEAF4FF.toInt())
         }
         val heading = TextView(this).apply {
@@ -66,6 +68,7 @@ class MainActivity : android.app.Activity() {
 
         page.addView(makeButton("สแกนแคชของ CacheClean Pro") { scanOwnCache() })
         page.addView(makeButton("ล้างแคชของแอปนี้") { cleanOwnCache() })
+        page.addView(makeButton("ล้างไฟล์แคชผ่าน Termux") { cleanThroughTermux() })
         page.addView(makeButton("จัดการแคชแอปอื่นใน Android") { openStorageSettings() })
         page.addView(makeButton("จัดการแคช Chrome") { openAppDetails("com.android.chrome") })
         page.addView(makeButton("จัดการแคช Samsung Internet") { openAppDetails("com.sec.android.app.sbrowser") })
@@ -75,8 +78,20 @@ class MainActivity : android.app.Activity() {
             Toast.makeText(this, "ตั้งงานรายวันแล้ว (ระบบอาจเลื่อนเวลาได้)", Toast.LENGTH_LONG).show()
         })
 
-        val scroll = ScrollView(this).apply { addView(page) }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            addView(page)
+        }
+        // Android 15+ may draw edge-to-edge. Keep all content below the status bar
+        // and above the navigation bar so the heading is never hidden.
+        ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(0, bars.top, 0, bars.bottom)
+            insets
+        }
         setContentView(scroll)
+        ViewCompat.requestApplyInsets(scroll)
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(
@@ -104,6 +119,45 @@ class MainActivity : android.app.Activity() {
         status.text = "ล้างแคชของแอปนี้แล้ว\nคืนพื้นที่ประมาณ ${formatBytes(freed)}\nแนะนำให้รีสตาร์ตเครื่องเมื่อสะดวก"
         Toast.makeText(this, "ทำความสะอาดเสร็จแล้ว", Toast.LENGTH_SHORT).show()
         showCleanupDialog(freed)
+    }
+
+    private fun cleanThroughTermux() {
+        val termuxPackage = "com.termux"
+        if (packageManager.getLaunchIntentForPackage(termuxPackage) == null) {
+            AlertDialog.Builder(this)
+                .setTitle("ยังไม่พบ Termux")
+                .setMessage("กรุณาติดตั้ง Termux ก่อน แล้วติดตั้งสคริปต์ CacheClean Pro ด้วยไฟล์ install.sh ในโฟลเดอร์ termux ของโปรเจกต์")
+                .setPositiveButton("เข้าใจแล้ว", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("ล้างไฟล์แคชผ่าน Termux")
+            .setMessage("ระบบจะสั่ง Termux ล้างเฉพาะไฟล์ชั่วคราวและแคชแพ็กเกจภายในพื้นที่ของ Termux ไม่แตะรูปภาพ เอกสาร หรือไฟล์ส่วนตัว\n\nต้องเปิด Termux และอนุญาตให้แอปภายนอกเรียกคำสั่ง (Allow external apps) ก่อนใช้งาน")
+            .setNegativeButton("ยกเลิก", null)
+            .setPositiveButton("เริ่มล้าง") { _, _ -> runTermuxCleanup() }
+            .show()
+    }
+
+    private fun runTermuxCleanup() {
+        val intent = Intent("com.termux.RUN_COMMAND").apply {
+            setClassName("com.termux", "com.termux.app.RunCommandService")
+            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/home/CacheCleanPro/cacheclean.sh")
+            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("--clean"))
+            putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+        }
+        try {
+            startService(intent)
+            status.text = "ส่งคำสั่งล้างแคชไปยัง Termux แล้ว\nตรวจสอบผลการทำงานใน Termux"
+            Toast.makeText(this, "ส่งคำสั่งไปยัง Termux แล้ว", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            AlertDialog.Builder(this)
+                .setTitle("เรียกใช้ Termux ไม่สำเร็จ")
+                .setMessage("เปิด Termux ไปที่ Settings แล้วเปิด Allow external apps จากนั้นกลับมาลองใหม่ และตรวจสอบว่าได้รัน install.sh เพื่อติดตั้งสคริปต์แล้ว")
+                .setPositiveButton("เข้าใจแล้ว", null)
+                .show()
+        }
     }
 
     private fun showCleanupDialog(freed: Long) {
