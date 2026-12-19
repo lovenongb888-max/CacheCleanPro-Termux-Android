@@ -1,6 +1,7 @@
 package com.chujai888.cachecleanpro
 
 import android.Manifest
+import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -13,6 +14,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
@@ -52,7 +54,7 @@ class MainActivity : android.app.Activity() {
             setPadding(0, 8, 0, 24)
         }
         status = TextView(this).apply {
-            text = "พร้อมใช้งาน\\nแอปนี้ล้างได้เฉพาะแคชของตัวเอง"
+            text = "พร้อมใช้งาน\nแอปนี้ล้างได้เฉพาะแคชของตัวเอง"
             textSize = 16f
             setTextColor(0xFF174A3A.toInt())
             setPadding(14, 16, 14, 16)
@@ -72,7 +74,9 @@ class MainActivity : android.app.Activity() {
             scheduleDailyCleanup()
             Toast.makeText(this, "ตั้งงานรายวันแล้ว (ระบบอาจเลื่อนเวลาได้)", Toast.LENGTH_LONG).show()
         })
-        setContentView(page)
+
+        val scroll = ScrollView(this).apply { addView(page) }
+        setContentView(scroll)
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(
@@ -89,20 +93,41 @@ class MainActivity : android.app.Activity() {
 
     private fun scanOwnCache() {
         val bytes = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        status.text = "พบแคชของแอปนี้ ${formatBytes(bytes)}\\nไม่รวมแคชของแอปอื่นและเบราว์เซอร์"
+        status.text = "พบแคชของแอปนี้ ${formatBytes(bytes)}\nไม่รวมแคชของแอปอื่นและเบราว์เซอร์"
     }
 
     private fun cleanOwnCache() {
         val before = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         cacheDir.listFiles()?.forEach { it.deleteRecursively() }
         val after = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        status.text = "ล้างแคชของแอปนี้แล้ว\\nคืนพื้นที่ประมาณ ${formatBytes((before - after).coerceAtLeast(0))}\\nแนะนำให้รีสตาร์ตเครื่องเมื่อสะดวก"
+        val freed = (before - after).coerceAtLeast(0)
+        status.text = "ล้างแคชของแอปนี้แล้ว\nคืนพื้นที่ประมาณ ${formatBytes(freed)}\nแนะนำให้รีสตาร์ตเครื่องเมื่อสะดวก"
         Toast.makeText(this, "ทำความสะอาดเสร็จแล้ว", Toast.LENGTH_SHORT).show()
-        // No automatic reboot: the user remains in control.
+        showCleanupDialog(freed)
+    }
+
+    private fun showCleanupDialog(freed: Long) {
+        AlertDialog.Builder(this)
+            .setTitle("ทำความสะอาดเสร็จแล้ว")
+            .setMessage("คืนพื้นที่ได้ประมาณ ${formatBytes(freed)}\n\nแนะนำให้รีสตาร์ตโทรศัพท์เมื่อสะดวก การรีสตาร์ตต้องยืนยันและดำเนินการด้วยตนเองผ่าน Android")
+            .setPositiveButton("รีสตาร์ตตอนนี้") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("วิธีรีสตาร์ตโทรศัพท์")
+                    .setMessage("กดปุ่มเปิด/ปิดเครื่องค้างไว้ แล้วเลือก “รีสตาร์ต” จากเมนูระบบ\n\nCacheClean Pro ไม่มีสิทธิ์สั่งรีสตาร์ตเครื่องเองในโหมดไม่มี Root")
+                    .setPositiveButton("เข้าใจแล้ว", null)
+                    .show()
+            }
+            .setNegativeButton("ไว้ภายหลัง", null)
+            .setCancelable(true)
+            .show()
     }
 
     private fun openStorageSettings() {
-        startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
+        try {
+            startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
     }
 
     private fun openAppDetails(packageName: String) {
@@ -141,14 +166,13 @@ class MainActivity : android.app.Activity() {
 
 class DailyCacheWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
-        // Android only allows this app to clear its own cache without elevated access.
         val cache = applicationContext.cacheDir
         cache.listFiles()?.forEach { it.deleteRecursively() }
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = NotificationCompat.Builder(applicationContext, "cacheclean")
             .setSmallIcon(android.R.drawable.ic_menu_delete)
             .setContentTitle("CacheClean Pro")
-            .setContentText("ตรวจและล้างแคชของแอปนี้ตามกำหนดแล้ว")
+            .setContentText("ล้างแคชของ CacheClean Pro ตามกำหนดรายวันแล้ว")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
         manager.notify(2001, notification)
