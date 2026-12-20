@@ -135,6 +135,61 @@ class MainActivity : android.app.Activity() {
         showCleanupDialog(freed)
     }
 
+    private fun showScheduleSettings() {
+        val prefs = getSharedPreferences("cleanup_schedule", Context.MODE_PRIVATE)
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 8) }
+        val enabled = android.widget.Switch(this).apply { text = "เปิดใช้งานทำความสะอาดอัตโนมัติ"; isChecked = prefs.getBoolean("enabled", false) }
+        panel.addView(enabled)
+        panel.addView(TextView(this).apply { text = "เลือกวันทำงาน"; textSize = 16f })
+        val names = listOf("อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์")
+        val checks = mutableListOf<Pair<Int, CheckBox>>()
+        val selected = prefs.getStringSet("days", setOf("0","1","2","3","4","5","6")) ?: emptySet<String>()
+        names.forEachIndexed { day, name ->
+            val check = CheckBox(this).apply { text = name; isChecked = selected.contains(day.toString()) }
+            checks.add(day to check); panel.addView(check)
+        }
+        val time = TextView(this).apply { text = "เวลา: %02d:%02d".format(prefs.getInt("hour", 3), prefs.getInt("minute", 0)); textSize = 16f }
+        panel.addView(time)
+        panel.addView(makeButton("เลือกเวลา") {
+            TimePickerDialog(this, { _, h, m -> prefs.edit().putInt("hour", h).putInt("minute", m).apply(); time.text = "เวลา: %02d:%02d".format(h, m) }, prefs.getInt("hour", 3), prefs.getInt("minute", 0), true).show()
+        })
+        val dialog = AlertDialog.Builder(this).setTitle("ตั้งค่าการทำงานอัตโนมัติ").setView(ScrollView(this).apply { addView(panel) }).setNegativeButton("ปิด", null).setPositiveButton("บันทึก", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val days = checks.filter { it.second.isChecked }.map { it.first.toString() }.toSet()
+                if (enabled.isChecked && days.isEmpty()) { Toast.makeText(this, "กรุณาเลือกอย่างน้อย 1 วัน", Toast.LENGTH_LONG).show(); return@setOnClickListener }
+                prefs.edit().putStringSet("days", days).putBoolean("enabled", enabled.isChecked).apply()
+                if (enabled.isChecked) { scheduleNextCleanup(this); status.text = "เปิดการทำงานอัตโนมัติแล้ว" } else { WorkManager.getInstance(this).cancelUniqueWork("cacheclean_scheduled"); status.text = "ปิดการทำงานอัตโนมัติแล้ว" }
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showCleanupReport() {
+        val lines = mutableListOf<String>()
+        val bytes = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        lines.add("CacheClean Pro")
+        lines.add("ก่อนล้าง: ไม่ได้บันทึกข้อมูลรอบก่อน")
+        lines.add("หลังล้าง: " + formatBytes(bytes) + " (แคชปัจจุบัน)")
+        lines.add("พื้นที่ที่ประหยัดได้: ไม่สามารถคำนวณย้อนหลังได้")
+        lines.add("สถานะ: ดูข้อมูลแคชปัจจุบัน")
+        lines.add("")
+        lines.add("แอปอื่นในเครื่อง")
+        val apps = try { packageManager.getInstalledApplications(PackageManager.GET_META_DATA).filter { (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 }.sortedBy { packageManager.getApplicationLabel(it).toString().lowercase() } } catch (_: Exception) { emptyList() }
+        apps.forEach { appInfo ->
+            val label = try { packageManager.getApplicationLabel(appInfo).toString() } catch (_: Exception) { appInfo.packageName }
+            lines.add(label)
+            lines.add("ก่อนล้าง: ตรวจสอบไม่ได้")
+            lines.add("หลังล้าง: ตรวจสอบไม่ได้")
+            lines.add("ประหยัดได้: ยืนยันไม่ได้")
+            lines.add("สถานะ: Android ไม่เปิดเผยผลลัพธ์แยกรายแอป")
+            lines.add("")
+        }
+        lines.add("หมายเหตุ: คำสั่ง pm trim-caches ให้ Android เลือกจัดการแคช จึงไม่สามารถรายงานขนาดก่อน/หลังของแต่ละแอปได้อย่างน่าเชื่อถือ")
+        val view = TextView(this).apply { text = lines.joinToString("\n"); textSize = 14f; setPadding(24, 16, 24, 16) }
+        AlertDialog.Builder(this).setTitle("รายงานการล้างแคช").setView(ScrollView(this).apply { addView(view) }).setPositiveButton("ปิด", null).show()
+    }
     private fun connectShizuku() {
         try {
             if (!Shizuku.pingBinder()) {
