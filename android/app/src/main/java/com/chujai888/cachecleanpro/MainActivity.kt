@@ -13,6 +13,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.TimePicker
+import android.app.TimePickerDialog
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -23,13 +26,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import rikka.shizuku.Shizuku
 import kotlin.concurrent.thread
 import java.util.concurrent.TimeUnit
+import java.util.Calendar
 
 class MainActivity : android.app.Activity() {
     private lateinit var status: TextView
@@ -38,7 +42,6 @@ class MainActivity : android.app.Activity() {
         super.onCreate(savedInstanceState)
         makeChannel()
         askNotificationPermission()
-        scheduleDailyCleanup()
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -77,9 +80,67 @@ class MainActivity : android.app.Activity() {
         page.addView(makeButton("จัดการแคช Chrome") { openAppDetails("com.android.chrome") })
         page.addView(makeButton("จัดการแคช Samsung Internet") { openAppDetails("com.sec.android.app.sbrowser") })
         page.addView(makeButton("จัดการแคช Firefox") { openAppDetails("org.mozilla.firefox") })
-        page.addView(makeButton("ตั้งเวลาทำความสะอาดรายวัน: เปิดใช้งาน") {
-            scheduleDailyCleanup()
-            Toast.makeText(this, "ตั้งงานรายวันแล้ว (ระบบอาจเลื่อนเวลาได้)", Toast.LENGTH_LONG).show()
+        val prefs = getSharedPreferences("cleanup_schedule", Context.MODE_PRIVATE)
+        val daysLabel = TextView(this).apply {
+            text = "เลือกวันที่ต้องการทำความสะอาด"
+            textSize = 16f
+            setTextColor(0xFF0D47A1.toInt())
+            setPadding(0, 18, 0, 4)
+        }
+        page.addView(daysLabel)
+        val dayNames = listOf("อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์")
+        val selected = prefs.getStringSet("days", setOf("1","2","3","4","5","6","7"))?.toMutableSet()
+            ?: mutableSetOf("1","2","3","4","5","6","7")
+        val dayChecks = mutableListOf<CheckBox>()
+        dayNames.forEachIndexed { index, name ->
+            val check = CheckBox(this).apply {
+                text = name
+                isChecked = selected.contains(index.toString())
+            }
+            dayChecks.add(check)
+            page.addView(check)
+        }
+        val timeText = TextView(this).apply {
+            textSize = 17f
+            setTextColor(0xFF0D47A1.toInt())
+            setPadding(0, 12, 0, 8)
+            text = "เวลาทำความสะอาด: %02d:%02d".format(
+                prefs.getInt("hour", 3), prefs.getInt("minute", 0)
+            )
+        }
+        page.addView(timeText)
+        page.addView(makeButton("เลือกเวลา") {
+            TimePickerDialog(this, { _, hour, minute ->
+                prefs.edit().putInt("hour", hour).putInt("minute", minute).apply()
+                timeText.text = "เวลาทำความสะอาด: %02d:%02d".format(hour, minute)
+            }, prefs.getInt("hour", 3), prefs.getInt("minute", 0), true).show()
+        })
+        val enabledCheck = CheckBox(this).apply {
+            text = "เปิดใช้งานทำความสะอาดอัตโนมัติ"
+            textSize = 16f
+            isChecked = prefs.getBoolean("enabled", false)
+        }
+        page.addView(enabledCheck)
+        page.addView(makeButton("บันทึกตารางทำความสะอาด") {
+            val days = dayChecks.mapIndexedNotNull { index, box ->
+                if (box.isChecked) index.toString() else null
+            }.toSet()
+            if (enabledCheck.isChecked && days.isEmpty()) {
+                Toast.makeText(this, "กรุณาเลือกอย่างน้อย 1 วัน", Toast.LENGTH_LONG).show()
+                return@makeButton
+            }
+            prefs.edit().putStringSet("days", days)
+                .putBoolean("enabled", enabledCheck.isChecked).apply()
+            if (enabledCheck.isChecked) {
+                scheduleNextCleanup(this)
+                status.text = "เปิดตารางทำความสะอาดอัตโนมัติแล้ว\nวัน: ${days.sorted().joinToString()}\nเวลา: %02d:%02d".format(
+                    prefs.getInt("hour", 3), prefs.getInt("minute", 0)
+                )
+            } else {
+                WorkManager.getInstance(this).cancelUniqueWork("cacheclean_scheduled")
+                status.text = "ปิดการทำความสะอาดอัตโนมัติแล้ว"
+            }
+            Toast.makeText(this, "บันทึกตารางเวลาแล้ว", Toast.LENGTH_SHORT).show()
         })
 
         val scroll = ScrollView(this).apply {
@@ -263,10 +324,34 @@ class MainActivity : android.app.Activity() {
         catch (_: Exception) { Toast.makeText(this, "ไม่พบแอปนี้ในเครื่อง", Toast.LENGTH_SHORT).show() }
     }
 
-    private fun scheduleDailyCleanup() {
-        val request = PeriodicWorkRequestBuilder<DailyCacheWorker>(24, TimeUnit.HOURS).build()
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            "cacheclean_daily", ExistingPeriodicWorkPolicy.KEEP, request
+    private fun scheduleNextCleanup(context: Context) {
+        val prefs = context.getSharedPreferences("cleanup_schedule", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("enabled", false)) return
+        val days = prefs.getStringSet("days", emptySet()) ?: emptySet()
+        val hour = prefs.getInt("hour", 3)
+        val minute = prefs.getInt("minute", 0)
+        val now = Calendar.getInstance()
+        var next: Calendar? = null
+        for (offset in 0..7) {
+            val candidate = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, offset)
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val dayKey = (candidate.get(Calendar.DAY_OF_WEEK) - 1).toString()
+            if (days.contains(dayKey) && candidate.timeInMillis > now.timeInMillis) {
+                next = candidate
+                break
+            }
+        }
+        val target = next ?: return
+        val request = OneTimeWorkRequestBuilder<DailyCacheWorker>()
+            .setInitialDelay(target.timeInMillis - now.timeInMillis, TimeUnit.MILLISECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "cacheclean_scheduled", androidx.work.ExistingWorkPolicy.REPLACE, request
         )
     }
 
@@ -293,16 +378,67 @@ class MainActivity : android.app.Activity() {
 
 class DailyCacheWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
-        val cache = applicationContext.cacheDir
-        cache.listFiles()?.forEach { it.deleteRecursively() }
-        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notification = NotificationCompat.Builder(applicationContext, "cacheclean")
+        val app = applicationContext
+        val prefs = app.getSharedPreferences("cleanup_schedule", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("enabled", false)) return Result.success()
+
+        app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        var shizukuResult = "ไม่ได้ล้างแคชแอปอื่น: Shizuku ไม่พร้อมหรือยังไม่ได้รับอนุญาต"
+        try {
+            if (Shizuku.pingBinder() &&
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+            ) {
+                val process = Shizuku.newProcess(arrayOf("sh", "-c", "pm trim-caches 1G"), null, null)
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                val error = process.errorStream.bufferedReader().use { it.readText() }
+                val code = process.waitFor()
+                process.destroy()
+                shizukuResult = if (code == 0) "ส่งคำสั่ง Android จัดการแคชแอปอื่นแล้ว" else
+                    "Android ปฏิเสธคำสั่งจัดการแคช (รหัส $code): ${error.ifBlank { output }}"
+            }
+        } catch (e: Exception) {
+            shizukuResult = "จัดการแคชแอปอื่นไม่สำเร็จ: ${e.message}"
+        }
+
+        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = NotificationCompat.Builder(app, "cacheclean")
             .setSmallIcon(android.R.drawable.ic_menu_delete)
             .setContentTitle("CacheClean Pro")
-            .setContentText("ล้างแคชของ CacheClean Pro ตามกำหนดรายวันแล้ว")
+            .setContentText("ทำงานตามตารางแล้ว • $shizukuResult")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(
+                "ล้างแคชของ CacheClean Pro แล้ว\n$shizukuResult"
+            ))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
         manager.notify(2001, notification)
+
+        val days = prefs.getStringSet("days", emptySet()) ?: emptySet()
+        val hour = prefs.getInt("hour", 3)
+        val minute = prefs.getInt("minute", 0)
+        val now = Calendar.getInstance()
+        var next: Calendar? = null
+        for (offset in 0..7) {
+            val candidate = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, offset)
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val dayKey = (candidate.get(Calendar.DAY_OF_WEEK) - 1).toString()
+            if (days.contains(dayKey) && candidate.timeInMillis > now.timeInMillis) {
+                next = candidate
+                break
+            }
+        }
+        next?.let {
+            val request = OneTimeWorkRequestBuilder<DailyCacheWorker>()
+                .setInitialDelay(it.timeInMillis - now.timeInMillis, TimeUnit.MILLISECONDS)
+                .build()
+            WorkManager.getInstance(app).enqueueUniqueWork(
+                "cacheclean_scheduled", androidx.work.ExistingWorkPolicy.REPLACE, request
+            )
+        }
         return Result.success()
     }
 }
