@@ -130,6 +130,7 @@ class MainActivity : android.app.Activity() {
         cacheDir.listFiles()?.forEach { it.deleteRecursively() }
         val after = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val freed = (before - after).coerceAtLeast(0)
+        showCleanupReport(before, after, "สำเร็จ")
         status.text = "ล้างแคชของแอปนี้แล้ว\nคืนพื้นที่ประมาณ ${formatBytes(freed)}\nแนะนำให้รีสตาร์ตเครื่องเมื่อสะดวก"
         Toast.makeText(this, "ทำความสะอาดเสร็จแล้ว", Toast.LENGTH_SHORT).show()
         showCleanupDialog(freed)
@@ -166,14 +167,14 @@ class MainActivity : android.app.Activity() {
         dialog.show()
     }
 
-    private fun showCleanupReport() {
+    private fun showCleanupReport(before: Long? = null, after: Long? = null, result: String = "ยังไม่มีข้อมูลการล้าง") {
         val lines = mutableListOf<String>()
-        val bytes = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val current = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         lines.add("CacheClean Pro")
-        lines.add("ก่อนล้าง: ไม่ได้บันทึกข้อมูลรอบก่อน")
-        lines.add("หลังล้าง: " + formatBytes(bytes) + " (แคชปัจจุบัน)")
-        lines.add("พื้นที่ที่ประหยัดได้: ไม่สามารถคำนวณย้อนหลังได้")
-        lines.add("สถานะ: ดูข้อมูลแคชปัจจุบัน")
+        lines.add("ก่อนล้าง: " + (before?.let { formatBytes(it) } ?: "ไม่มีข้อมูล"))
+        lines.add("หลังล้าง: " + (after?.let { formatBytes(it) } ?: formatBytes(current)))
+        lines.add("พื้นที่ที่ประหยัดได้: " + if (before != null && after != null) formatBytes((before - after).coerceAtLeast(0)) else "ไม่มีข้อมูล")
+        lines.add("สถานะ: " + result)
         lines.add("")
         lines.add("แอปอื่นในเครื่อง")
         val apps = try { packageManager.getInstalledApplications(PackageManager.GET_META_DATA).filter { (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 }.sortedBy { packageManager.getApplicationLabel(it).toString().lowercase() } } catch (_: Exception) { emptyList() }
@@ -187,7 +188,7 @@ class MainActivity : android.app.Activity() {
             lines.add("")
         }
         lines.add("หมายเหตุ: คำสั่ง pm trim-caches ให้ Android เลือกจัดการแคช จึงไม่สามารถรายงานขนาดก่อน/หลังของแต่ละแอปได้อย่างน่าเชื่อถือ")
-        val view = TextView(this).apply { text = lines.joinToString("\n"); textSize = 14f; setPadding(24, 16, 24, 16) }
+        val view = TextView(this).apply { text = lines.joinToString(10.toChar().toString()); textSize = 14f; setPadding(24, 16, 24, 16) }
         AlertDialog.Builder(this).setTitle("รายงานการล้างแคช").setView(ScrollView(this).apply { addView(view) }).setPositiveButton("ปิด", null).show()
     }
     private fun connectShizuku() {
