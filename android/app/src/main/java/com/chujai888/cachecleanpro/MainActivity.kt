@@ -89,8 +89,8 @@ class MainActivity : android.app.Activity() {
         }
         page.addView(daysLabel)
         val dayNames = listOf("อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์")
-        val selected = prefs.getStringSet("days", setOf("1","2","3","4","5","6","7"))?.toMutableSet()
-            ?: mutableSetOf("1","2","3","4","5","6","7")
+        val selected = prefs.getStringSet("days", setOf("0","1","2","3","4","5","6"))?.toMutableSet()
+            ?: mutableSetOf("0","1","2","3","4","5","6")
         val dayChecks = mutableListOf<CheckBox>()
         dayNames.forEachIndexed { index, name ->
             val check = CheckBox(this).apply {
@@ -436,7 +436,7 @@ class DailyCacheWorker(context: Context, params: WorkerParameters) : Worker(cont
                 .setInitialDelay(it.timeInMillis - now.timeInMillis, TimeUnit.MILLISECONDS)
                 .build()
             WorkManager.getInstance(app).enqueueUniqueWork(
-                "cacheclean_scheduled", androidx.work.ExistingWorkPolicy.REPLACE, request
+                "cacheclean_scheduled", androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request
             )
         }
         return Result.success()
