@@ -82,24 +82,53 @@ class MainActivity : android.app.Activity() {
         page.addView(makeButton("จัดการแคช Firefox") { openAppDetails("org.mozilla.firefox") })
         val prefs = getSharedPreferences("cleanup_schedule", Context.MODE_PRIVATE)
         val daysLabel = TextView(this).apply {
-            text = "เลือกวันที่ต้องการทำความสะอาด"
-            textSize = 16f
+            text = "ตารางเวลาทำความสะอาดอัตโนมัติ"
+            textSize = 19f
             setTextColor(0xFF0D47A1.toInt())
-            setPadding(0, 18, 0, 4)
+            setPadding(0, 24, 0, 10)
+            setTypeface(null, android.graphics.Typeface.BOLD)
         }
         page.addView(daysLabel)
         val dayNames = listOf("อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์")
         val selected = prefs.getStringSet("days", setOf("0","1","2","3","4","5","6"))?.toMutableSet()
             ?: mutableSetOf("0","1","2","3","4","5","6")
         val dayChecks = mutableListOf<CheckBox>()
-        dayNames.forEachIndexed { index, name ->
+
+        fun categoryTitle(title: String) {
+            page.addView(TextView(this).apply {
+                text = title
+                textSize = 15f
+                setTextColor(0xFF1565C0.toInt())
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(10, 12, 0, 2)
+            })
+        }
+        fun addDay(index: Int) {
             val check = CheckBox(this).apply {
-                text = name
+                text = dayNames[index]
                 isChecked = selected.contains(index.toString())
             }
             dayChecks.add(check)
             page.addView(check)
         }
+
+        categoryTitle("วันทำงาน")
+        (1..5).forEach { addDay(it) }
+        categoryTitle("วันหยุด")
+        listOf(6, 0).forEach { addDay(it) }
+
+        categoryTitle("เลือกแบบรวดเร็ว")
+        val quickRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        quickRow1.addView(makeButton("ทุกวัน") {
+            dayChecks.forEach { it.isChecked = true }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        quickRow1.addView(makeButton("วันทำงาน") {
+            dayChecks.forEach { it.isChecked = it.text.toString() in listOf("จันทร์","อังคาร","พุธ","พฤหัสบดี","ศุกร์") }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        page.addView(quickRow1)
+        page.addView(makeButton("เฉพาะวันหยุด (เสาร์–อาทิตย์)") {
+            dayChecks.forEach { it.isChecked = it.text.toString() in listOf("เสาร์","อาทิตย์") }
+        })
         val timeText = TextView(this).apply {
             textSize = 17f
             setTextColor(0xFF0D47A1.toInt())
@@ -142,6 +171,15 @@ class MainActivity : android.app.Activity() {
             }
             Toast.makeText(this, "บันทึกตารางเวลาแล้ว", Toast.LENGTH_SHORT).show()
         })
+
+        val footer = TextView(this).apply {
+            text = "Dev By Chujai-888"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF54718F.toInt())
+            setPadding(0, 28, 0, 18)
+        }
+        page.addView(footer)
 
         val scroll = ScrollView(this).apply {
             isFillViewport = true
