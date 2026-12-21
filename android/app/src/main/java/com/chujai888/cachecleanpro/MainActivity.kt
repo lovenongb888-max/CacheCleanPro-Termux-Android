@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.provider.DocumentsContract
 import android.view.Gravity
 import android.widget.Button
 import android.widget.CheckBox
@@ -73,6 +74,7 @@ class MainActivity : android.app.Activity() {
 
         page.addView(makeButton("สแกนแคชของ CacheClean Pro") { scanOwnCache() })
         page.addView(makeButton("ล้างแคชของแอปนี้") { cleanOwnCache() })
+        page.addView(makeButton("สแกน / ล้างไฟล์ขยะในโฟลเดอร์ที่เลือก") { chooseJunkFolder() })
         page.addView(makeButton("ล้างไฟล์แคชผ่าน Termux") { cleanThroughTermux() })
         page.addView(makeButton("เชื่อมต่อ / ขอสิทธิ์ Shizuku") { connectShizuku() })
         page.addView(makeButton("ล้างแคชแอปอื่นผ่าน Shizuku") { confirmShizukuCleanup() })
@@ -119,6 +121,110 @@ class MainActivity : android.app.Activity() {
             setOnClickListener { action() }
             layoutParams = matchWrap().apply { topMargin = 7 }
         }
+
+    private val junkExtensions = setOf("tmp", "temp", "bak", "old", "dmp", "cache")
+    private val junkFolderRequest = 4408
+
+    private fun chooseJunkFolder() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), junkFolderRequest)
+    }
+
+    @Deprecated("Use Activity Result APIs in a future update")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != junkFolderRequest || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            scanSelectedJunkFolder(uri)
+        } catch (e: Exception) {
+            status.text = "เข้าถึงโฟลเดอร์ไม่สำเร็จ: " + e.message
+        }
+    }
+
+    private data class JunkCandidate(val uri: Uri, val name: String, val size: Long)
+
+    private fun scanSelectedJunkFolder(treeUri: Uri) {
+        status.text = "กำลังตรวจสอบไฟล์ชั่วคราวในโฟลเดอร์ที่เลือก..."
+        thread(name = "JunkFolderScan") {
+            val candidates = mutableListOf<JunkCandidate>()
+            try {
+                collectJunkCandidates(treeUri, DocumentsContract.getTreeDocumentId(treeUri), candidates, 0)
+                val total = candidates.sumOf { it.size }
+                runOnUiThread {
+                    if (candidates.isEmpty()) {
+                        AlertDialog.Builder(this).setTitle("ไม่พบไฟล์ขยะที่เข้าเกณฑ์")
+                            .setMessage("ไม่พบไฟล์นามสกุลชั่วคราวที่รองรับ ไม่มีการลบไฟล์ใด ๆ")
+                            .setPositiveButton("ปิด", null).show()
+                    } else {
+                        val preview = candidates.take(40).joinToString("\n") { "• " + it.name + " — " + formatBytes(it.size) } +
+                            if (candidates.size > 40) "\n...และอีก " + (candidates.size - 40) + " ไฟล์" else ""
+                        AlertDialog.Builder(this).setTitle("พบไฟล์ชั่วคราว " + candidates.size + " ไฟล์")
+                            .setMessage("ขนาดรวมประมาณ " + formatBytes(total) + "\n\n" + preview + "\n\nลบเฉพาะไฟล์ .tmp, .temp, .bak, .old, .dmp และ .cache ในโฟลเดอร์ที่คุณเลือก")
+                            .setNegativeButton("ยกเลิก", null)
+                            .setPositiveButton("ลบไฟล์ที่พบ") { _, _ -> deleteJunkCandidates(candidates) }
+                            .show()
+                    }
+                    status.text = "สแกนพบไฟล์ชั่วคราว " + candidates.size + " ไฟล์ รวม " + formatBytes(total)
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status.text = "สแกนโฟลเดอร์ไม่สำเร็จ: " + e.message }
+            }
+        }
+    }
+
+    private fun collectJunkCandidates(treeUri: Uri, parentId: String, output: MutableList<JunkCandidate>, depth: Int) {
+        if (depth > 12 || output.size >= 2000) return
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE
+        )
+        contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+            while (cursor.moveToNext() && output.size < 2000) {
+                val id = cursor.getString(idCol) ?: continue
+                val name = cursor.getString(nameCol) ?: continue
+                val mime = cursor.getString(mimeCol) ?: ""
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    collectJunkCandidates(treeUri, id, output, depth + 1)
+                } else {
+                    val extension = name.substringAfterLast('.', "").lowercase()
+                    if (extension in junkExtensions) {
+                        val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+                        output.add(JunkCandidate(DocumentsContract.buildDocumentUriUsingTree(treeUri, id), name, size))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun deleteJunkCandidates(candidates: List<JunkCandidate>) {
+        thread(name = "JunkFolderDelete") {
+            var deleted = 0
+            var failed = 0
+            var freed = 0L
+            candidates.forEach { item ->
+                try {
+                    if (DocumentsContract.deleteDocument(contentResolver, item.uri)) {
+                        deleted++
+                        freed += item.size
+                    } else failed++
+                } catch (_: Exception) { failed++ }
+            }
+            runOnUiThread {
+                status.text = "ลบไฟล์ชั่วคราวสำเร็จ " + deleted + " ไฟล์ • " + formatBytes(freed)
+                AlertDialog.Builder(this).setTitle("รายงานการล้างไฟล์ขยะ")
+                    .setMessage("ลบสำเร็จ: " + deleted + " ไฟล์\nขนาดรวม: " + formatBytes(freed) + "\nลบไม่สำเร็จ: " + failed + " ไฟล์\n\nลบเฉพาะรายการที่แสดงก่อนยืนยันเท่านั้น")
+                    .setPositiveButton("ปิด", null).show()
+            }
+        }
+    }
 
     private fun scanOwnCache() {
         val bytes = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
