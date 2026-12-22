@@ -376,16 +376,11 @@ class MainActivity : android.app.Activity() {
             val apps = try {
                 val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 packageManager.queryIntentActivities(launcherIntent, 0)
-                    .mapNotNull { resolve ->
-                        val info = resolve.activityInfo?.applicationInfo ?: return@mapNotNull null
-                        if (info.packageName == packageName) return@mapNotNull null
-                        val label = try { packageManager.getApplicationLabel(info).toString() } catch (_: Exception) { info.packageName }
-                        info.packageName to label
-                    }
-                    .distinctBy { it.first }
-                    .sortedBy { it.second.lowercase() }
+                    .filter { it.activityInfo?.packageName != packageName }
+                    .distinctBy { it.activityInfo?.packageName }
+                    .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
             } catch (_: Exception) {
-                emptyList()
+                emptyList<android.content.pm.ResolveInfo>()
             }
             runOnUiThread {
                 if (apps.isEmpty()) {
@@ -393,11 +388,46 @@ class MainActivity : android.app.Activity() {
                     Toast.makeText(this, "ไม่พบแอปในรายการ", Toast.LENGTH_LONG).show()
                     return@runOnUiThread
                 }
-                status.text = "พบแอปที่เปิดใช้งานได้ \${apps.size} รายการ"
-                val labels = apps.map { "\${it.second}\n\${it.first}" }.toTypedArray()
+                status.text = "พบแอปที่เปิดใช้งานได้ ${apps.size} รายการ"
+                val list = android.widget.ListView(this)
+                list.adapter = object : android.widget.BaseAdapter() {
+                    override fun getCount() = apps.size
+                    override fun getItem(position: Int) = apps[position]
+                    override fun getItemId(position: Int) = position.toLong()
+                    override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                        val row = convertView as? LinearLayout ?: LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(16, 10, 16, 10)
+                            addView(android.widget.ImageView(this@MainActivity).apply {
+                                layoutParams = LinearLayout.LayoutParams(
+                                    (48 * resources.displayMetrics.density).toInt(),
+                                    (48 * resources.displayMetrics.density).toInt()
+                                )
+                                tag = "app_icon"
+                            })
+                            addView(LinearLayout(this@MainActivity).apply {
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(14, 0, 0, 0)
+                                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                                addView(TextView(this@MainActivity).apply { textSize = 16f; tag = "app_label" })
+                                addView(TextView(this@MainActivity).apply { textSize = 11f; tag = "package_id" })
+                            })
+                        }
+                        val app = apps[position]
+                        row.findViewWithTag<android.widget.ImageView>("app_icon").setImageDrawable(app.loadIcon(packageManager))
+                        row.findViewWithTag<TextView>("app_label").text = app.loadLabel(packageManager).toString()
+                        row.findViewWithTag<TextView>("package_id").text = app.activityInfo.packageName
+                        return row
+                    }
+                }
+                list.setOnItemClickListener { _, _, which, _ ->
+                    val app = apps[which]
+                    confirmUninstall(app.activityInfo.packageName, app.loadLabel(packageManager).toString())
+                }
                 AlertDialog.Builder(this)
                     .setTitle("เลือกแอปที่ต้องการถอนการติดตั้ง")
-                    .setItems(labels) { _, which -> confirmUninstall(apps[which].first, apps[which].second) }
+                    .setView(list)
                     .setNegativeButton("ปิด", null)
                     .show()
             }
