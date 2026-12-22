@@ -284,7 +284,7 @@ class MainActivity : android.app.Activity() {
             lines.add("สถานะ: Android ไม่เปิดเผยผลลัพธ์แยกรายแอป")
             lines.add("")
         }
-        lines.add("หมายเหตุ: คำสั่ง pm trim-caches ให้ Android เลือกจัดการแคช จึงไม่สามารถรายงานขนาดก่อน/หลังของแต่ละแอปได้อย่างน่าเชื่อถือ")
+        lines.add("หมายเหตุ: Android จำกัดการเข้าถึงแคชส่วนตัวของแอปอื่น จึงไม่สามารถอ่านขนาดก่อน/หลังแยกรายแอปได้")
         val view = TextView(this).apply { text = lines.joinToString(10.toChar().toString()); textSize = 14f; setPadding(24, 16, 24, 16) }
         AlertDialog.Builder(this).setTitle("รายงานการล้างแคช").setView(ScrollView(this).apply { addView(view) }).setPositiveButton("ปิด", null).show()
     }
