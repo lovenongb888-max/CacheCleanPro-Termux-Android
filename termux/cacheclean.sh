@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# CacheClean Pro - safe Termux-only cleanup; no root required.
+# CacheClean Pro - safe Termux cleanup; no root required.
 set -u
 
 BLUE='\033[1;34m'
@@ -13,7 +13,7 @@ bytes_in_dir() {
 }
 
 human() {
-  awk -v b="${1:-0}" 'BEGIN {
+  awk -v b="\${1:-0}" 'BEGIN {
     if (b >= 1073741824) printf "%.2f GB", b/1073741824;
     else if (b >= 1048576) printf "%.2f MB", b/1048576;
     else if (b >= 1024) printf "%.2f KB", b/1024;
@@ -23,13 +23,13 @@ human() {
 
 show_scan() {
   echo
-  echo -e "${BLUE}ผลการตรวจสอบไฟล์ชั่วคราวของ Termux${RESET}"
+  echo -e "\${BLUE}ผลการตรวจสอบไฟล์ชั่วคราวของ Termux\${RESET}"
   for p in "$PREFIX/tmp" "$HOME/.cache"; do
     printf ' • %-24s %s\n' "$p" "$(human "$(bytes_in_dir "$p")")"
   done
   echo " • cache ของแพ็กเกจ: จัดการด้วย pkg clean"
   echo
-  echo -e "${YELLOW}หมายเหตุ: ไม่สามารถสแกน/ลบ private cache ของแอปอื่นได้โดยไม่มีสิทธิ์ Android เพิ่มเติม${RESET}"
+  echo -e "\${YELLOW}หมายเหตุ: ไม่สามารถสแกน/ลบ private cache ของแอปอื่นได้โดยไม่มีสิทธิ์ Android เพิ่มเติม\${RESET}"
 }
 
 clean_termux() {
@@ -40,7 +40,7 @@ clean_termux() {
   find "$HOME/.cache" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
   pkg clean >/dev/null 2>&1 || true
   after=$(( $(bytes_in_dir "$PREFIX/tmp") + $(bytes_in_dir "$HOME/.cache") ))
-  echo -e "${GREEN}เสร็จแล้ว${RESET} (พื้นที่ที่คืนได้โดยประมาณ: $(human "$((before-after))"))"
+  echo -e "\${GREEN}เสร็จแล้ว\${RESET} (พื้นที่ที่คืนได้โดยประมาณ: $(human "$((before-after))"))"
 }
 
 open_app_settings() {
@@ -60,67 +60,36 @@ uninstall_user_app() {
   fi
 
   local packages=()
-  mapfile -t packages < <(pm list packages -3 2>/dev/null | sed 's/^package://' | grep -E '^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+
-case "${1:-}" in
-  --clean) clean_termux; exit 0 ;;
-  --scan) show_scan; exit 0 ;;
-esac
-
-while true; do
-  clear 2>/dev/null || true
-  echo -e "${BLUE}====================================${RESET}"
-  echo -e "${GREEN}       CacheClean Pro - Termux${RESET}"
-  echo -e "${BLUE}====================================${RESET}"
-  echo "1) ตรวจสอบขนาดไฟล์ชั่วคราว"
-  echo "2) ล้างไฟล์ชั่วคราวของ Termux"
-  echo "3) เปิดหน้าจัดการพื้นที่ Chrome"
-  echo "4) เปิดหน้าจัดการพื้นที่ Samsung Internet"
-  echo "5) เปิดหน้าจัดการพื้นที่ Firefox"
-  echo "0) ออกจากโปรแกรม"
-  echo
-  read -r -p "เลือกเมนู: " choice
-  case "$choice" in
-    1) show_scan; read -r -p "กด Enter เพื่อกลับ..." _ ;;
-    2) show_scan; read -r -p "ยืนยันล้างไฟล์ของ Termux? (y/N): " ok
-       case "$ok" in y|Y) clean_termux ;; *) echo "ยกเลิกแล้ว" ;; esac
-       read -r -p "กด Enter เพื่อกลับ..." _ ;;
-    3) open_app_settings com.android.chrome; sleep 1 ;;
-    4) open_app_settings com.sec.android.app.sbrowser; sleep 1 ;;
-    5) open_app_settings org.mozilla.firefox; sleep 1 ;;
-    0) exit 0 ;;
-    *) echo "เมนูไม่ถูกต้อง"; sleep 1 ;;
-  esac
-done
- | sort)
-  if [ "${#packages[@]}" -eq 0 ]; then
+  mapfile -t packages < <(pm list packages -3 2>/dev/null | sed 's/^package://' | grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' | sort)
+  if [ "\${#packages[@]}" -eq 0 ]; then
     echo "ไม่พบรายชื่อแอป หรือ Android ไม่อนุญาตให้ Termux อ่านรายชื่อแอป"
     return 1
   fi
 
   echo
-  echo -e "${BLUE}แอปที่ติดตั้งจากผู้ใช้${RESET}"
-  local i=1
-  for package in "${packages[@]}"; do
-    printf '%3d) %s\\n' "$i" "$package"
+  echo -e "\${BLUE}แอปที่ติดตั้งจากผู้ใช้\${RESET}"
+  local i=1 package
+  for package in "\${packages[@]}"; do
+    printf '%3d) %s\n' "$i" "$package"
     i=$((i + 1))
   done
   echo
   read -r -p "กรอกหมายเลขแอปที่ต้องการถอน (0 ยกเลิก): " choice
   [[ "$choice" =~ ^[0-9]+$ ]] || { echo "หมายเลขไม่ถูกต้อง"; return 1; }
   [ "$choice" -eq 0 ] && { echo "ยกเลิกแล้ว"; return 0; }
-  [ "$choice" -ge 1 ] && [ "$choice" -le "${#packages[@]}" ] || { echo "ไม่มีหมายเลขนี้"; return 1; }
+  [ "$choice" -ge 1 ] && [ "$choice" -le "\${#packages[@]}" ] || { echo "ไม่มีหมายเลขนี้"; return 1; }
 
-  local package="${packages[$((choice - 1))]}"
+  package="\${packages[$((choice - 1))]}"
   echo
-  echo -e "${YELLOW}เลือกแอป: $package${RESET}"
+  echo -e "\${YELLOW}เลือกแอป: $package\${RESET}"
   echo "Android จะเปิดหน้าต่างยืนยันถอนการติดตั้ง"
-  echo "ข้อมูลภายในแอปจะถูกจัดการโดย Android ส่วนไฟล์ที่แอปบันทึกไว้ในพื้นที่แชร์อาจยังคงอยู่"
+  echo "ข้อมูลภายในแอปจะถูกจัดการโดย Android ส่วนไฟล์ในพื้นที่แชร์อาจยังคงอยู่"
   read -r -p "ยืนยันเปิดหน้าถอนการติดตั้ง? (y/N): " ok
   case "$ok" in
     y|Y)
       if am start -a android.intent.action.DELETE -d "package:$package"; then
         echo "เปิดหน้าถอนการติดตั้งแล้ว กรุณายืนยันบนหน้าจอ Android"
-        echo "หาก Android แจ้งว่าไม่สามารถถอนการติดตั้งได้ ให้ตรวจสอบสิทธิ์ผู้ดูแลอุปกรณ์หรือข้อจำกัดของระบบ"
+        echo "ไฟล์ตกค้างในพื้นที่แชร์ต้องตรวจสอบแยกต่างหาก ห้ามลบโฟลเดอร์ที่ยังมีข้อมูลโดยไม่ตรวจสอบ"
       else
         echo "เปิดหน้าถอนการติดตั้งไม่สำเร็จ"
         return 1
@@ -130,21 +99,22 @@ done
   esac
 }
 
-case "${1:-}" in
+case "\${1:-}" in
   --clean) clean_termux; exit 0 ;;
   --scan) show_scan; exit 0 ;;
 esac
 
 while true; do
   clear 2>/dev/null || true
-  echo -e "${BLUE}====================================${RESET}"
-  echo -e "${GREEN}       CacheClean Pro - Termux${RESET}"
-  echo -e "${BLUE}====================================${RESET}"
+  echo -e "\${BLUE}====================================\${RESET}"
+  echo -e "\${GREEN}       CacheClean Pro - Termux\${RESET}"
+  echo -e "\${BLUE}====================================\${RESET}"
   echo "1) ตรวจสอบขนาดไฟล์ชั่วคราว"
   echo "2) ล้างไฟล์ชั่วคราวของ Termux"
   echo "3) เปิดหน้าจัดการพื้นที่ Chrome"
   echo "4) เปิดหน้าจัดการพื้นที่ Samsung Internet"
   echo "5) เปิดหน้าจัดการพื้นที่ Firefox"
+  echo "6) ถอนการติดตั้งแอปที่เลือก"
   echo "0) ออกจากโปรแกรม"
   echo
   read -r -p "เลือกเมนู: " choice
@@ -156,6 +126,7 @@ while true; do
     3) open_app_settings com.android.chrome; sleep 1 ;;
     4) open_app_settings com.sec.android.app.sbrowser; sleep 1 ;;
     5) open_app_settings org.mozilla.firefox; sleep 1 ;;
+    6) uninstall_user_app; read -r -p "กด Enter เพื่อกลับ..." _ ;;
     0) exit 0 ;;
     *) echo "เมนูไม่ถูกต้อง"; sleep 1 ;;
   esac
