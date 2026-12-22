@@ -31,7 +31,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import rikka.shizuku.Shizuku
 import kotlin.concurrent.thread
 import java.util.concurrent.TimeUnit
 import java.util.Calendar
@@ -74,10 +73,8 @@ class MainActivity : android.app.Activity() {
 
         page.addView(makeButton("สแกนแคชของ CacheClean Pro") { scanOwnCache() })
         page.addView(makeButton("ล้างแคชของแอปนี้") { cleanOwnCache() })
-        page.addView(makeButton("สแกน / ล้างไฟล์ขยะในโฟลเดอร์ที่เลือก") { chooseJunkFolder() })
+        page.addView(makeButton("ค้นหา / ลบโฟลเดอร์แคชว่างในโฟลเดอร์ที่เลือก") { chooseJunkFolder() })
         page.addView(makeButton("ล้างไฟล์แคชผ่าน Termux") { cleanThroughTermux() })
-        page.addView(makeButton("เชื่อมต่อ / ขอสิทธิ์ Shizuku") { connectShizuku() })
-        page.addView(makeButton("ล้างแคชแอปอื่นผ่าน Shizuku") { confirmShizukuCleanup() })
         page.addView(makeButton("จัดการแคชแอปอื่นใน Android") { openStorageSettings() })
         page.addView(makeButton("จัดการแคช Chrome") { openAppDetails("com.android.chrome") })
         page.addView(makeButton("จัดการแคช Samsung Internet") { openAppDetails("com.sec.android.app.sbrowser") })
@@ -122,7 +119,6 @@ class MainActivity : android.app.Activity() {
             layoutParams = matchWrap().apply { topMargin = 7 }
         }
 
-    private val junkExtensions = setOf("tmp", "temp", "bak", "old", "dmp", "cache")
     private val junkFolderRequest = 4408
 
     private fun chooseJunkFolder() {
@@ -136,91 +132,86 @@ class MainActivity : android.app.Activity() {
         val uri = data?.data ?: return
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            scanSelectedJunkFolder(uri)
+            getSharedPreferences("junk_scan", Context.MODE_PRIVATE).edit().putString("tree_uri", uri.toString()).apply()
+            scanEmptyFolders(uri)
         } catch (e: Exception) {
             status.text = "เข้าถึงโฟลเดอร์ไม่สำเร็จ: " + e.message
         }
     }
 
-    private data class JunkCandidate(val uri: Uri, val name: String, val size: Long)
-
-    private fun scanSelectedJunkFolder(treeUri: Uri) {
-        status.text = "กำลังตรวจสอบไฟล์ชั่วคราวในโฟลเดอร์ที่เลือก..."
-        thread(name = "JunkFolderScan") {
-            val candidates = mutableListOf<JunkCandidate>()
+    private fun scanEmptyFolders(treeUri: Uri) {
+        status.text = "กำลังค้นหาโฟลเดอร์ว่าง..."
+        thread(name = "EmptyFolderScan") {
+            val emptyFolders = mutableListOf<Pair<Uri, String>>()
             try {
-                collectJunkCandidates(treeUri, DocumentsContract.getTreeDocumentId(treeUri), candidates, 0)
-                val total = candidates.sumOf { it.size }
+                collectEmptyFolders(treeUri, DocumentsContract.getTreeDocumentId(treeUri), emptyFolders, 0)
                 runOnUiThread {
-                    if (candidates.isEmpty()) {
-                        AlertDialog.Builder(this).setTitle("ไม่พบไฟล์ขยะที่เข้าเกณฑ์")
-                            .setMessage("ไม่พบไฟล์นามสกุลชั่วคราวที่รองรับ ไม่มีการลบไฟล์ใด ๆ")
+                    if (emptyFolders.isEmpty()) {
+                        status.text = "ไม่พบโฟลเดอร์ว่าง"
+                        AlertDialog.Builder(this).setTitle("ไม่พบโฟลเดอร์ว่าง")
+                            .setMessage("ไม่พบโฟลเดอร์ที่ไม่มีไฟล์หรือโฟลเดอร์ย่อยในตำแหน่งที่เลือก")
                             .setPositiveButton("ปิด", null).show()
                     } else {
-                        val preview = candidates.take(40).joinToString("\n") { "• " + it.name + " — " + formatBytes(it.size) } +
-                            if (candidates.size > 40) "\n...และอีก " + (candidates.size - 40) + " ไฟล์" else ""
-                        AlertDialog.Builder(this).setTitle("พบไฟล์ชั่วคราว " + candidates.size + " ไฟล์")
-                            .setMessage("ขนาดรวมประมาณ " + formatBytes(total) + "\n\n" + preview + "\n\nลบเฉพาะไฟล์ .tmp, .temp, .bak, .old, .dmp และ .cache ในโฟลเดอร์ที่คุณเลือก")
+                        val preview = emptyFolders.take(50).joinToString("\n") { "• " + it.second } +
+                            if (emptyFolders.size > 50) "\n...และอีก " + (emptyFolders.size - 50) + " โฟลเดอร์" else ""
+                        AlertDialog.Builder(this).setTitle("พบโฟลเดอร์ว่าง " + emptyFolders.size + " รายการ")
+                            .setMessage(preview + "\n\nจะลบเฉพาะโฟลเดอร์ที่ตรวจสอบแล้วว่าไม่มีไฟล์และไม่มีโฟลเดอร์ย่อยเท่านั้น")
                             .setNegativeButton("ยกเลิก", null)
-                            .setPositiveButton("ลบไฟล์ที่พบ") { _, _ -> deleteJunkCandidates(candidates) }
+                            .setPositiveButton("ลบโฟลเดอร์ว่าง") { _, _ -> deleteEmptyFolders(emptyFolders) }
                             .show()
+                        status.text = "พบโฟลเดอร์ว่าง " + emptyFolders.size + " รายการ รอการยืนยัน"
                     }
-                    status.text = "สแกนพบไฟล์ชั่วคราว " + candidates.size + " ไฟล์ รวม " + formatBytes(total)
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "สแกนโฟลเดอร์ไม่สำเร็จ: " + e.message }
+                runOnUiThread { status.text = "ค้นหาโฟลเดอร์ว่างไม่สำเร็จ: " + e.message }
             }
         }
     }
 
-    private fun collectJunkCandidates(treeUri: Uri, parentId: String, output: MutableList<JunkCandidate>, depth: Int) {
+    private fun collectEmptyFolders(treeUri: Uri, parentId: String, output: MutableList<Pair<Uri, String>>, depth: Int) {
         if (depth > 12 || output.size >= 2000) return
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE
+            DocumentsContract.Document.COLUMN_MIME_TYPE
         )
         contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
-            while (cursor.moveToNext() && output.size < 2000) {
-                val id = cursor.getString(idCol) ?: continue
-                val name = cursor.getString(nameCol) ?: continue
-                val mime = cursor.getString(mimeCol) ?: ""
-                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    collectJunkCandidates(treeUri, id, output, depth + 1)
-                } else {
-                    val extension = name.substringAfterLast('.', "").lowercase()
-                    if (extension in junkExtensions) {
-                        val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
-                        output.add(JunkCandidate(DocumentsContract.buildDocumentUriUsingTree(treeUri, id), name, size))
-                    }
+            val children = mutableListOf<Triple<String, String, Boolean>>()
+            while (cursor.moveToNext()) {
+                val idIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                if (idIndex < 0 || nameIndex < 0 || mimeIndex < 0) continue
+                val id = cursor.getString(idIndex) ?: continue
+                val name = cursor.getString(nameIndex) ?: "(ไม่มีชื่อ)"
+                val isDirectory = cursor.getString(mimeIndex) == DocumentsContract.Document.MIME_TYPE_DIR
+                children.add(Triple(id, name, isDirectory))
+            }
+            children.filter { it.third }.forEach { child ->
+                collectEmptyFolders(treeUri, child.first, output, depth + 1)
+                val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, child.first)
+                val hasChildren = contentResolver.query(childUri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } ?: true
+                if (!hasChildren) {
+                    output.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, child.first) to child.second)
                 }
             }
         }
     }
 
-    private fun deleteJunkCandidates(candidates: List<JunkCandidate>) {
-        thread(name = "JunkFolderDelete") {
+    private fun deleteEmptyFolders(folders: List<Pair<Uri, String>>) {
+        thread(name = "EmptyFolderDelete") {
             var deleted = 0
             var failed = 0
-            var freed = 0L
-            candidates.forEach { item ->
+            folders.forEach { item ->
                 try {
-                    if (DocumentsContract.deleteDocument(contentResolver, item.uri)) {
-                        deleted++
-                        freed += item.size
-                    } else failed++
+                    if (DocumentsContract.deleteDocument(contentResolver, item.first)) deleted++ else failed++
                 } catch (_: Exception) { failed++ }
             }
             runOnUiThread {
-                status.text = "ลบไฟล์ชั่วคราวสำเร็จ " + deleted + " ไฟล์ • " + formatBytes(freed)
-                AlertDialog.Builder(this).setTitle("รายงานการล้างไฟล์ขยะ")
-                    .setMessage("ลบสำเร็จ: " + deleted + " ไฟล์\nขนาดรวม: " + formatBytes(freed) + "\nลบไม่สำเร็จ: " + failed + " ไฟล์\n\nลบเฉพาะรายการที่แสดงก่อนยืนยันเท่านั้น")
+                status.text = "ลบโฟลเดอร์ว่างสำเร็จ " + deleted + " รายการ"
+                AlertDialog.Builder(this).setTitle("รายงานการลบโฟลเดอร์ว่าง")
+                    .setMessage("ลบสำเร็จ: " + deleted + " โฟลเดอร์\nลบไม่สำเร็จ: " + failed + " โฟลเดอร์\n\nไม่มีการลบไฟล์ภายในโฟลเดอร์")
                     .setPositiveButton("ปิด", null).show()
             }
         }
@@ -297,75 +288,6 @@ class MainActivity : android.app.Activity() {
         val view = TextView(this).apply { text = lines.joinToString(10.toChar().toString()); textSize = 14f; setPadding(24, 16, 24, 16) }
         AlertDialog.Builder(this).setTitle("รายงานการล้างแคช").setView(ScrollView(this).apply { addView(view) }).setPositiveButton("ปิด", null).show()
     }
-    private fun connectShizuku() {
-        try {
-            if (!Shizuku.pingBinder()) {
-                status.text = "ยังไม่พบ Shizuku ที่กำลังทำงาน กรุณาเปิด Shizuku และเริ่มบริการผ่าน Wireless Debugging"
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/")))
-                return
-            }
-            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                status.text = "เชื่อมต่อ Shizuku แล้ว และได้รับอนุญาต"
-            } else {
-                Shizuku.requestPermission(2026)
-                status.text = "กำลังขออนุญาต Shizuku กรุณากดยอมรับในหน้าต่างที่แสดง"
-            }
-        } catch (e: Exception) {
-            status.text = "เชื่อมต่อ Shizuku ไม่สำเร็จ: ${e.message}"
-        }
-    }
-
-    private fun confirmShizukuCleanup() {
-        try {
-            if (!Shizuku.pingBinder()) {
-                AlertDialog.Builder(this)
-                    .setTitle("ยังไม่ได้เปิด Shizuku")
-                    .setMessage("เปิด Shizuku และเริ่มบริการผ่าน Wireless Debugging ก่อน จากนั้นกลับมากดเชื่อมต่อ / ขอสิทธิ์")
-                    .setPositiveButton("ไปที่ Shizuku") { _, _ ->
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/")))
-                    }
-                    .setNegativeButton("ปิด", null).show()
-                return
-            }
-            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                connectShizuku()
-                return
-            }
-            AlertDialog.Builder(this)
-                .setTitle("ล้างแคชแอปอื่นด้วย Shizuku")
-                .setMessage("จะขอให้ Android จัดการลดขนาดแคชของแอปต่าง ๆ ผ่านคำสั่งระบบ pm trim-caches โดยใช้สิทธิ์ Shell จาก Shizuku\n\nระบบเป็นผู้เลือกแคชที่ลบได้ ไม่รับประกันว่าจะลบได้ทุกแอปหรือได้พื้นที่ตามต้องการ และอาจแตกต่างตาม Android / Samsung One UI\n\nไม่ใช้คำสั่งลบข้อมูลแอป (clear data) และไม่แตะรูปภาพหรือเอกสาร")
-                .setNegativeButton("ยกเลิก", null)
-                .setPositiveButton("ยืนยันล้างแคช") { _, _ -> runShizukuTrim() }
-                .show()
-        } catch (e: Exception) {
-            status.text = "ตรวจสอบ Shizuku ไม่สำเร็จ: ${e.message}"
-        }
-    }
-
-    private fun runShizukuTrim() {
-        status.text = "กำลังส่งคำสั่งให้ Android จัดการแคช กรุณารอสักครู่..."
-        thread(name = "ShizukuCacheTrim") {
-            try {
-                val process = Shizuku.newProcess(arrayOf("sh", "-c", "pm trim-caches 1G"), null, null)
-                val output = process.inputStream.bufferedReader().use { it.readText() }
-                val error = process.errorStream.bufferedReader().use { it.readText() }
-                val code = process.waitFor()
-                process.destroy()
-                runOnUiThread {
-                    status.text = if (code == 0) {
-                        "ส่งคำสั่งจัดการแคชสำเร็จ\n${output.ifBlank { "Android ประมวลผลคำสั่งแล้ว" }}\nตรวจสอบพื้นที่จัดเก็บอีกครั้งเพื่อดูผล"
-                    } else {
-                        "Android ปฏิเสธหรือไม่รองรับคำสั่งนี้ (รหัส $code)\n${error.ifBlank { output }}"
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    status.text = "สั่งล้างแคชผ่าน Shizuku ไม่สำเร็จ: ${e.message}\nตรวจสอบว่า Shizuku ยังทำงานและได้รับอนุญาต"
-                }
-            }
-        }
-    }
-
     private fun cleanThroughTermux() {
         val termuxPackage = "com.termux"
         if (packageManager.getLaunchIntentForPackage(termuxPackage) == null) {
@@ -494,22 +416,7 @@ class DailyCacheWorker(context: Context, params: WorkerParameters) : Worker(cont
         if (!prefs.getBoolean("enabled", false)) return Result.success()
 
         app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-        var shizukuResult = "ไม่ได้ล้างแคชแอปอื่น: Shizuku ไม่พร้อมหรือยังไม่ได้รับอนุญาต"
-        try {
-            if (Shizuku.pingBinder() &&
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-            ) {
-                val process = Shizuku.newProcess(arrayOf("sh", "-c", "pm trim-caches 1G"), null, null)
-                val output = process.inputStream.bufferedReader().use { it.readText() }
-                val error = process.errorStream.bufferedReader().use { it.readText() }
-                val code = process.waitFor()
-                process.destroy()
-                shizukuResult = if (code == 0) "ส่งคำสั่ง Android จัดการแคชแอปอื่นแล้ว" else
-                    "Android ปฏิเสธคำสั่งจัดการแคช (รหัส $code): ${error.ifBlank { output }}"
-            }
-        } catch (e: Exception) {
-            shizukuResult = "จัดการแคชแอปอื่นไม่สำเร็จ: ${e.message}"
-        }
+        val shizukuResult = "ล้างแคชของแอปนี้และจัดการโฟลเดอร์ว่างที่ผู้ใช้เลือกเท่านั้น"
 
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = NotificationCompat.Builder(app, "cacheclean")
