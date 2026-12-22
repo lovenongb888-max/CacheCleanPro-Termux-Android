@@ -47,6 +47,64 @@ open_app_settings() {
     echo "คำสั่ง am ไม่พร้อมใช้งาน"
   fi
 }
+clean_uninstall_residue() {
+  local package="$1"
+  local shared="${HOME}/storage/shared"
+  local candidates=() existing=() total=0 path size
+  echo
+  echo -e "${BLUE}ตรวจสอบไฟล์ตกค้างของ $package${RESET}"
+
+  if pm list packages -3 2>/dev/null | grep -Fxq "package:$package"; then
+    echo "ยังพบแอปนี้ในระบบ หรือยังถอนการติดตั้งไม่สำเร็จ"
+    echo "ยกเลิกการลบไฟล์ตกค้างเพื่อป้องกันข้อมูลเสียหาย"
+    return 1
+  fi
+
+  if [ ! -d "$shared" ]; then
+    echo "ยังไม่ได้เปิดสิทธิ์พื้นที่จัดเก็บ Termux"
+    echo "ให้รัน termux-setup-storage แล้วอนุญาต จากนั้นลองตรวจสอบอีกครั้ง"
+    return 1
+  fi
+
+  candidates=(
+    "$shared/Android/data/$package"
+    "$shared/Android/obb/$package"
+    "$shared/Android/media/$package"
+  )
+  for path in "${candidates[@]}"; do
+    if [ -d "$path" ] && [ ! -L "$path" ]; then
+      existing+=("$path")
+      size=$(bytes_in_dir "$path")
+      total=$((total + size))
+      printf ' • %s — %s\n' "$path" "$(human "$size")"
+    fi
+  done
+
+  if [ "${#existing[@]}" -eq 0 ]; then
+    echo "ไม่พบโฟลเดอร์ตกค้างในตำแหน่งที่ Termux เข้าถึงได้"
+    echo "อาจยังมีข้อมูลในตำแหน่งที่ Android ป้องกันการเข้าถึง"
+    return 0
+  fi
+
+  echo
+  echo "พบข้อมูลรวมประมาณ $(human "$total")"
+  echo -e "${YELLOW}ตรวจสอบรายการข้างต้นก่อนลบ ข้อมูลที่ลบแล้วกู้คืนไม่ได้${RESET}"
+  read -r -p "พิมพ์ DELETE เพื่อลบเฉพาะโฟลเดอร์ของแพ็กเกจนี้: " confirm
+  [ "$confirm" = "DELETE" ] || { echo "ยกเลิก ไม่ได้ลบข้อมูล"; return 0; }
+
+  for path in "${existing[@]}"; do
+    case "$path" in
+      "$shared/Android/data/$package"|"$shared/Android/obb/$package"|"$shared/Android/media/$package")
+        if [ -d "$path" ] && [ ! -L "$path" ]; then
+          rm -rf -- "$path" && echo "ลบแล้ว: $path" || echo "ลบไม่สำเร็จ: $path"
+        fi
+        ;;
+      *) echo "ข้ามพาธที่ไม่ตรงเงื่อนไข: $path" ;;
+    esac
+  done
+  echo "เสร็จสิ้นการตรวจสอบไฟล์ตกค้าง"
+}
+
 uninstall_user_app() {
   if ! command -v pm >/dev/null 2>&1 || ! command -v am >/dev/null 2>&1; then
     echo "ไม่พบคำสั่ง pm หรือ am ของ Android ใน Termux"
@@ -79,8 +137,9 @@ uninstall_user_app() {
   case "$ok" in
     y|Y)
       if am start -a android.intent.action.DELETE -d "package:$package"; then
-        echo "เปิดหน้าถอนการติดตั้งแล้ว กรุณายืนยันบนหน้าจอ Android"
-        echo "ไฟล์ตกค้างในพื้นที่แชร์ต้องตรวจสอบแยกต่างหาก"
+        echo "กรุณายืนยันการถอนการติดตั้งบนหน้าจอ Android"
+        read -r -p "เมื่อถอนเสร็จแล้ว ให้กลับมาที่ Termux และกด Enter เพื่อตรวจสอบไฟล์ตกค้าง..." _
+        clean_uninstall_residue "$package"
       else
         echo "เปิดหน้าถอนการติดตั้งไม่สำเร็จ"
         return 1
