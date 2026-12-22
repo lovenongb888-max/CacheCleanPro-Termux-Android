@@ -53,6 +53,83 @@ open_app_settings() {
   fi
 }
 
+uninstall_user_app() {
+  if ! command -v pm >/dev/null 2>&1 || ! command -v am >/dev/null 2>&1; then
+    echo "ไม่พบคำสั่ง pm หรือ am ของ Android ใน Termux"
+    return 1
+  fi
+
+  local packages=()
+  mapfile -t packages < <(pm list packages -3 2>/dev/null | sed 's/^package://' | grep -E '^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+
+case "${1:-}" in
+  --clean) clean_termux; exit 0 ;;
+  --scan) show_scan; exit 0 ;;
+esac
+
+while true; do
+  clear 2>/dev/null || true
+  echo -e "${BLUE}====================================${RESET}"
+  echo -e "${GREEN}       CacheClean Pro - Termux${RESET}"
+  echo -e "${BLUE}====================================${RESET}"
+  echo "1) ตรวจสอบขนาดไฟล์ชั่วคราว"
+  echo "2) ล้างไฟล์ชั่วคราวของ Termux"
+  echo "3) เปิดหน้าจัดการพื้นที่ Chrome"
+  echo "4) เปิดหน้าจัดการพื้นที่ Samsung Internet"
+  echo "5) เปิดหน้าจัดการพื้นที่ Firefox"
+  echo "0) ออกจากโปรแกรม"
+  echo
+  read -r -p "เลือกเมนู: " choice
+  case "$choice" in
+    1) show_scan; read -r -p "กด Enter เพื่อกลับ..." _ ;;
+    2) show_scan; read -r -p "ยืนยันล้างไฟล์ของ Termux? (y/N): " ok
+       case "$ok" in y|Y) clean_termux ;; *) echo "ยกเลิกแล้ว" ;; esac
+       read -r -p "กด Enter เพื่อกลับ..." _ ;;
+    3) open_app_settings com.android.chrome; sleep 1 ;;
+    4) open_app_settings com.sec.android.app.sbrowser; sleep 1 ;;
+    5) open_app_settings org.mozilla.firefox; sleep 1 ;;
+    0) exit 0 ;;
+    *) echo "เมนูไม่ถูกต้อง"; sleep 1 ;;
+  esac
+done
+ | sort)
+  if [ "${#packages[@]}" -eq 0 ]; then
+    echo "ไม่พบรายชื่อแอป หรือ Android ไม่อนุญาตให้ Termux อ่านรายชื่อแอป"
+    return 1
+  fi
+
+  echo
+  echo -e "${BLUE}แอปที่ติดตั้งจากผู้ใช้${RESET}"
+  local i=1
+  for package in "${packages[@]}"; do
+    printf '%3d) %s\\n' "$i" "$package"
+    i=$((i + 1))
+  done
+  echo
+  read -r -p "กรอกหมายเลขแอปที่ต้องการถอน (0 ยกเลิก): " choice
+  [[ "$choice" =~ ^[0-9]+$ ]] || { echo "หมายเลขไม่ถูกต้อง"; return 1; }
+  [ "$choice" -eq 0 ] && { echo "ยกเลิกแล้ว"; return 0; }
+  [ "$choice" -ge 1 ] && [ "$choice" -le "${#packages[@]}" ] || { echo "ไม่มีหมายเลขนี้"; return 1; }
+
+  local package="${packages[$((choice - 1))]}"
+  echo
+  echo -e "${YELLOW}เลือกแอป: $package${RESET}"
+  echo "Android จะเปิดหน้าต่างยืนยันถอนการติดตั้ง"
+  echo "ข้อมูลภายในแอปจะถูกจัดการโดย Android ส่วนไฟล์ที่แอปบันทึกไว้ในพื้นที่แชร์อาจยังคงอยู่"
+  read -r -p "ยืนยันเปิดหน้าถอนการติดตั้ง? (y/N): " ok
+  case "$ok" in
+    y|Y)
+      if am start -a android.intent.action.DELETE -d "package:$package"; then
+        echo "เปิดหน้าถอนการติดตั้งแล้ว กรุณายืนยันบนหน้าจอ Android"
+        echo "หาก Android แจ้งว่าไม่สามารถถอนการติดตั้งได้ ให้ตรวจสอบสิทธิ์ผู้ดูแลอุปกรณ์หรือข้อจำกัดของระบบ"
+      else
+        echo "เปิดหน้าถอนการติดตั้งไม่สำเร็จ"
+        return 1
+      fi
+      ;;
+    *) echo "ยกเลิกแล้ว" ;;
+  esac
+}
+
 case "${1:-}" in
   --clean) clean_termux; exit 0 ;;
   --scan) show_scan; exit 0 ;;
