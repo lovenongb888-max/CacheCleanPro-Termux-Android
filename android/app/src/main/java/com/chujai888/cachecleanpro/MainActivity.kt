@@ -39,6 +39,8 @@ class MainActivity : android.app.Activity() {
     private lateinit var status: TextView
     private var pendingUninstallPackage: String? = null
     private val uninstallRequestCode = 4410
+    private val residueFolderRequest = 4411
+    private var residuePackageToClean: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,6 +145,21 @@ class MainActivity : android.app.Activity() {
                     status.text = "เข้าถึงโฟลเดอร์ไม่สำเร็จ: " + e.message
                 }
             }
+            residueFolderRequest -> {
+                val targetPackage = residuePackageToClean
+                residuePackageToClean = null
+                val treeUri = data?.data
+                if (resultCode != RESULT_OK || treeUri == null || targetPackage == null) {
+                    status.text = "ยกเลิกการตรวจหาไฟล์ตกค้าง"
+                    return
+                }
+                try {
+                    contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    findAndConfirmResidueFolder(treeUri, targetPackage)
+                } catch (e: Exception) {
+                    status.text = "เข้าถึงโฟลเดอร์ไม่สำเร็จ: " + e.message
+                }
+            }
             uninstallRequestCode -> {
                 val targetPackage = pendingUninstallPackage
                 pendingUninstallPackage = null
@@ -153,9 +170,12 @@ class MainActivity : android.app.Activity() {
                   catch (_: Exception) { true }
                 if (!stillInstalled) {
                     status.text = "ถอนการติดตั้งสำเร็จ: $targetPackage"
+                    residuePackageToClean = targetPackage
                     AlertDialog.Builder(this).setTitle("ถอนการติดตั้งเสร็จแล้ว")
-                        .setMessage("Android ถอนแอปที่เลือกแล้ว\n\nหมายเหตุ: ไฟล์ที่แอปบันทึกไว้ในพื้นที่จัดเก็บที่แชร์อาจยังคงอยู่ ต้องตรวจสอบและลบแยกต่างหาก")
-                        .setPositiveButton("ตกลง", null).show()
+                        .setMessage("Android ลบข้อมูลส่วนตัวภายในแอปให้แล้ว\n\nต้องการตรวจหาโฟลเดอร์สื่อที่แอปทิ้งไว้ใน Android/media/$targetPackage หรือไม่? ระบบจะลบเฉพาะโฟลเดอร์ที่ชื่อตรงกับ Package ID นี้ และต้องให้คุณเลือกโฟลเดอร์ Android/media ก่อน")
+                        .setNegativeButton("ไว้ภายหลัง", null)
+                        .setPositiveButton("ตรวจหาไฟล์ตกค้าง") { _, _ -> chooseResidueParentFolder() }
+                        .show()
                 } else {
                     status.text = "แอปยังอยู่ในเครื่อง อาจยกเลิกหรือถอนการติดตั้งไม่สำเร็จ"
                     Toast.makeText(this, "ยังไม่พบการถอนการติดตั้ง", Toast.LENGTH_LONG).show()
@@ -433,6 +453,61 @@ class MainActivity : android.app.Activity() {
                     .show()
             }
         }
+    }
+
+
+    private fun chooseResidueParentFolder() {
+        AlertDialog.Builder(this)
+            .setTitle("เลือกโฟลเดอร์ Android/media")
+            .setMessage("ในหน้าต่างเลือกโฟลเดอร์ ให้เข้า Internal storage > Android > media แล้วกดใช้โฟลเดอร์นี้ หาก Android ไม่อนุญาตให้เลือกหรือไม่พบโฟลเดอร์ ระบบจะไม่ลบข้อมูลใด ๆ")
+            .setNegativeButton("ยกเลิก", null)
+            .setPositiveButton("เลือกโฟลเดอร์") { _, _ ->
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), residueFolderRequest)
+            }
+            .show()
+    }
+
+    private fun findAndConfirmResidueFolder(treeUri: Uri, targetPackage: String) {
+        val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId)
+        val matches = mutableListOf<Pair<Uri, String>>()
+        val projection = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID))
+                val name = cursor.getString(cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME))
+                val mime = cursor.getString(cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE))
+                if (name == targetPackage && mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    matches.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, id) to name)
+                }
+            }
+        }
+        if (matches.isEmpty()) {
+            status.text = "ไม่พบโฟลเดอร์ตกค้างชื่อ $targetPackage ในตำแหน่งที่เลือก"
+            AlertDialog.Builder(this).setTitle("ไม่พบไฟล์ตกค้าง")
+                .setMessage("ไม่พบโฟลเดอร์ที่ชื่อตรงกับ Package ID ที่ถอนการติดตั้ง จึงไม่มีการลบข้อมูล")
+                .setPositiveButton("ปิด", null).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("ยืนยันลบไฟล์ตกค้าง")
+            .setMessage("พบโฟลเดอร์ Android/media/$targetPackage\n\nระบบจะลบโฟลเดอร์นี้และเนื้อหาทั้งหมดเท่านั้น ไม่แตะโฟลเดอร์แอปอื่น รูปภาพหรือเอกสารในตำแหน่งอื่น")
+            .setNegativeButton("ยกเลิก", null)
+            .setPositiveButton("ลบไฟล์ตกค้าง") { _, _ ->
+                thread(name = "DeleteAppResidue") {
+                    var deleted = 0
+                    var failed = 0
+                    matches.forEach { item ->
+                        try { if (DocumentsContract.deleteDocument(contentResolver, item.first)) deleted++ else failed++ }
+                        catch (_: Exception) { failed++ }
+                    }
+                    runOnUiThread {
+                        status.text = "ลบโฟลเดอร์ตกค้างสำเร็จ $deleted รายการ"
+                        AlertDialog.Builder(this).setTitle("ผลการลบไฟล์ตกค้าง")
+                            .setMessage("ลบสำเร็จ: $deleted\nลบไม่สำเร็จ: $failed\n\nหมายเหตุ: Android/data และ Android/obb ถูกจำกัดการเข้าถึงใน Android รุ่นใหม่ จึงไม่สามารถรับประกันว่าลบไฟล์ตกค้างทุกตำแหน่งได้")
+                            .setPositiveButton("ปิด", null).show()
+                    }
+                }
+            }.show()
     }
 
     private fun confirmUninstall(packageName: String, appLabel: String) {
