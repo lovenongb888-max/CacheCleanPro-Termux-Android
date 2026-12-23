@@ -38,6 +38,7 @@ import java.util.Calendar
 class MainActivity : android.app.Activity() {
     private lateinit var status: TextView
     private var pendingUninstallPackage: String? = null
+    private val uninstallRequestCode = 4410
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -346,27 +347,32 @@ class MainActivity : android.app.Activity() {
     }
 
 
-    override fun onResume() {
-        super.onResume()
-        val packageName = pendingUninstallPackage ?: return
+    @Deprecated("Use Activity Result APIs in a future update")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != uninstallRequestCode) return
+        val targetPackage = pendingUninstallPackage
         pendingUninstallPackage = null
+        if (targetPackage == null) return
+
         val stillInstalled = try {
-            packageManager.getApplicationInfo(packageName, 0)
+            packageManager.getApplicationInfo(targetPackage, 0)
             true
         } catch (_: PackageManager.NameNotFoundException) {
             false
         } catch (_: Exception) {
             true
         }
-        if (stillInstalled) {
-            status.text = "ยกเลิกการถอนการติดตั้ง หรือยังถอนแอปไม่สำเร็จ"
-        } else {
-            status.text = "ถอนการติดตั้งแอปเรียบร้อย: $packageName"
+        if (!stillInstalled) {
+            status.text = "ถอนการติดตั้งสำเร็จ: $targetPackage"
             AlertDialog.Builder(this)
                 .setTitle("ถอนการติดตั้งเสร็จแล้ว")
-                .setMessage("Android ถอนแอปที่เลือกแล้ว\n\nหมายเหตุ: ข้อมูลส่วนตัวภายในแอปจะถูกจัดการโดย Android ส่วนไฟล์ที่แอปเคยบันทึกไว้ในพื้นที่จัดเก็บที่แชร์อาจยังคงอยู่ และต้องตรวจสอบแยกต่างหาก")
+                .setMessage("Android ถอนแอปที่เลือกแล้ว\n\nหมายเหตุ: ไฟล์ที่แอปบันทึกไว้ในพื้นที่จัดเก็บที่แชร์อาจยังคงอยู่ ต้องตรวจสอบและลบแยกต่างหาก")
                 .setPositiveButton("ตกลง", null)
                 .show()
+        } else {
+            status.text = "แอปยังอยู่ในเครื่อง อาจยกเลิกหรือถอนการติดตั้งไม่สำเร็จ"
+            Toast.makeText(this, "ยังไม่พบการถอนการติดตั้ง", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -442,12 +448,20 @@ class MainActivity : android.app.Activity() {
             .setPositiveButton("ดำเนินการต่อ") { _, _ ->
                 try {
                     pendingUninstallPackage = packageName
-                    startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")))
+                    val uninstallIntent = Intent(Intent.ACTION_UNINSTALL_PACKAGE).apply {
+                        data = Uri.parse("package:$packageName")
+                        putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                    }
                     status.text = "กำลังเปิดหน้าต่างถอนการติดตั้งของ Android..."
+                    startActivityForResult(uninstallIntent, uninstallRequestCode)
                 } catch (_: Exception) {
                     pendingUninstallPackage = null
                     status.text = "เปิดหน้าต่างถอนการติดตั้งไม่สำเร็จ"
-                    Toast.makeText(this, "ไม่สามารถเปิดหน้าต่างถอนการติดตั้งได้", Toast.LENGTH_LONG).show()
+                    AlertDialog.Builder(this)
+                        .setTitle("ไม่สามารถเปิดตัวถอนการติดตั้ง")
+                        .setMessage("Android ปฏิเสธการเปิดหน้าต่างถอนการติดตั้ง กรุณาตรวจสอบสิทธิ์ REQUEST_DELETE_PACKAGES หรือถอนผ่าน การตั้งค่า > แอป")
+                        .setPositiveButton("ตกลง", null)
+                        .show()
                 }
             }
             .show()
