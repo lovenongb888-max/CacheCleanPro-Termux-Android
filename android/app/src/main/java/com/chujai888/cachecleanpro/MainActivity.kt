@@ -345,8 +345,12 @@ class MainActivity : android.app.Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("ล้างไฟล์แคชผ่าน Termux")
-            .setMessage("ระบบจะสั่ง Termux ล้างเฉพาะไฟล์ชั่วคราวและแคชแพ็กเกจภายในพื้นที่ของ Termux ไม่แตะรูปภาพ เอกสาร หรือไฟล์ส่วนตัว\n\nต้องเปิด Termux และอนุญาตให้แอปภายนอกเรียกคำสั่ง (Allow external apps) ก่อนใช้งาน")
+            .setMessage("ระบบจะสั่ง Termux ล้างเฉพาะไฟล์ชั่วคราวและแคชแพ็กเกจภายในพื้นที่ของ Termux ไม่แตะรูปภาพ เอกสาร หรือไฟล์ส่วนตัว\n\nหากพบ Error Code 2 ให้เปิด Termux แล้วรัน install.sh ใหม่จากโฟลเดอร์ termux ของโปรเจกต์ จากนั้นตอบ y เพื่ออนุญาต allow-external-apps\n\nหรือกำหนดเองโดยเพิ่มบรรทัดนี้ใน ~/.termux/termux.properties:\nallow-external-apps = true\n\nแล้วรัน termux-reload-settings")
             .setNegativeButton("ยกเลิก", null)
+            .setNeutralButton("เปิด Termux") { _, _ ->
+                try { startActivity(packageManager.getLaunchIntentForPackage("com.termux")) }
+                catch (_: Exception) { status.text = "กรุณาเปิด Termux ด้วยตนเอง" }
+            }
             .setPositiveButton("เริ่มล้าง") { _, _ -> runTermuxCleanup() }
             .show()
     }
