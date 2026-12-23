@@ -131,14 +131,36 @@ class MainActivity : android.app.Activity() {
     @Deprecated("Use Activity Result APIs in a future update")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != junkFolderRequest || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        try {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            getSharedPreferences("junk_scan", Context.MODE_PRIVATE).edit().putString("tree_uri", uri.toString()).apply()
-            scanEmptyFolders(uri)
-        } catch (e: Exception) {
-            status.text = "เข้าถึงโฟลเดอร์ไม่สำเร็จ: " + e.message
+        when (requestCode) {
+            junkFolderRequest -> {
+                if (resultCode != RESULT_OK) return
+                val uri = data?.data ?: return
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    getSharedPreferences("junk_scan", Context.MODE_PRIVATE).edit().putString("tree_uri", uri.toString()).apply()
+                    scanEmptyFolders(uri)
+                } catch (e: Exception) {
+                    status.text = "เข้าถึงโฟลเดอร์ไม่สำเร็จ: " + e.message
+                }
+            }
+            uninstallRequestCode -> {
+                val targetPackage = pendingUninstallPackage
+                pendingUninstallPackage = null
+                if (targetPackage == null) return
+                val stillInstalled = try {
+                    packageManager.getApplicationInfo(targetPackage, 0); true
+                } catch (_: PackageManager.NameNotFoundException) { false }
+                  catch (_: Exception) { true }
+                if (!stillInstalled) {
+                    status.text = "ถอนการติดตั้งสำเร็จ: $targetPackage"
+                    AlertDialog.Builder(this).setTitle("ถอนการติดตั้งเสร็จแล้ว")
+                        .setMessage("Android ถอนแอปที่เลือกแล้ว\n\nหมายเหตุ: ไฟล์ที่แอปบันทึกไว้ในพื้นที่จัดเก็บที่แชร์อาจยังคงอยู่ ต้องตรวจสอบและลบแยกต่างหาก")
+                        .setPositiveButton("ตกลง", null).show()
+                } else {
+                    status.text = "แอปยังอยู่ในเครื่อง อาจยกเลิกหรือถอนการติดตั้งไม่สำเร็จ"
+                    Toast.makeText(this, "ยังไม่พบการถอนการติดตั้ง", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -347,34 +369,7 @@ class MainActivity : android.app.Activity() {
     }
 
 
-    @Deprecated("Use Activity Result APIs in a future update")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != uninstallRequestCode) return
-        val targetPackage = pendingUninstallPackage
-        pendingUninstallPackage = null
-        if (targetPackage == null) return
 
-        val stillInstalled = try {
-            packageManager.getApplicationInfo(targetPackage, 0)
-            true
-        } catch (_: PackageManager.NameNotFoundException) {
-            false
-        } catch (_: Exception) {
-            true
-        }
-        if (!stillInstalled) {
-            status.text = "ถอนการติดตั้งสำเร็จ: $targetPackage"
-            AlertDialog.Builder(this)
-                .setTitle("ถอนการติดตั้งเสร็จแล้ว")
-                .setMessage("Android ถอนแอปที่เลือกแล้ว\n\nหมายเหตุ: ไฟล์ที่แอปบันทึกไว้ในพื้นที่จัดเก็บที่แชร์อาจยังคงอยู่ ต้องตรวจสอบและลบแยกต่างหาก")
-                .setPositiveButton("ตกลง", null)
-                .show()
-        } else {
-            status.text = "แอปยังอยู่ในเครื่อง อาจยกเลิกหรือถอนการติดตั้งไม่สำเร็จ"
-            Toast.makeText(this, "ยังไม่พบการถอนการติดตั้ง", Toast.LENGTH_LONG).show()
-        }
-    }
 
     private fun showInstalledAppsForUninstall() {
         status.text = "กำลังโหลดรายชื่อแอป..."
