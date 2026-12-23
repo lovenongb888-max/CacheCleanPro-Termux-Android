@@ -35,6 +35,31 @@ import kotlin.concurrent.thread
 import java.util.concurrent.TimeUnit
 import java.util.Calendar
 
+private object CleanupHistory {
+    private const val PREFS = "cleanup_history"
+    private const val KEY = "events"
+    private const val MAX_EVENTS = 100
+    fun add(context: Context, source: String, status: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val old = try { org.json.JSONArray(prefs.getString(KEY, "[]") ?: "[]") } catch (_: Exception) { org.json.JSONArray() }
+        val next = org.json.JSONArray()
+        next.put(org.json.JSONObject().put("time", System.currentTimeMillis()).put("source", source).put("status", status))
+        for (i in 0 until minOf(old.length(), MAX_EVENTS - 1)) old.optJSONObject(i)?.let { next.put(it) }
+        prefs.edit().putString(KEY, next.toString()).apply()
+    }
+    fun entries(context: Context): List<String> {
+        val array = try { org.json.JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]") ?: "[]") } catch (_: Exception) { org.json.JSONArray() }
+        return (0 until array.length()).mapNotNull { i ->
+            val item = array.optJSONObject(i) ?: return@mapNotNull null
+            val time = item.optLong("time", 0L)
+            if (time <= 0L) null else {
+                val date = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale("th", "TH")).format(java.util.Date(time))
+                date + "\nประเภท: " + item.optString("source", "ไม่ทราบ") + "\nสถานะ: " + item.optString("status", "ไม่ทราบ")
+            }
+        }
+    }
+}
+
 class MainActivity : android.app.Activity() {
     private lateinit var status: TextView
     private var pendingUninstallPackage: String? = null
@@ -272,7 +297,7 @@ class MainActivity : android.app.Activity() {
         cacheDir.listFiles()?.forEach { it.deleteRecursively() }
         val after = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val freed = (before - after).coerceAtLeast(0)
-        showCleanupReport(before, after, "สำเร็จ")
+        CleanupHistory.add(this, "ล้างโดยผู้ใช้งาน", "สำเร็จ")
         status.text = "ล้างแคชของแอปนี้แล้ว\nคืนพื้นที่ประมาณ ${formatBytes(freed)}\nแนะนำให้รีสตาร์ตเครื่องเมื่อสะดวก"
         Toast.makeText(this, "ทำความสะอาดเสร็จแล้ว", Toast.LENGTH_SHORT).show()
         showCleanupDialog(freed)
@@ -309,30 +334,17 @@ class MainActivity : android.app.Activity() {
         dialog.show()
     }
 
-    private fun showCleanupReport(before: Long? = null, after: Long? = null, result: String = "ยังไม่มีข้อมูลการล้าง") {
-        val lines = mutableListOf<String>()
-        val current = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        lines.add("CacheClean Pro")
-        lines.add("ก่อนล้าง: " + (before?.let { formatBytes(it) } ?: "ไม่มีข้อมูล"))
-        lines.add("หลังล้าง: " + (after?.let { formatBytes(it) } ?: formatBytes(current)))
-        lines.add("พื้นที่ที่ประหยัดได้: " + if (before != null && after != null) formatBytes((before - after).coerceAtLeast(0)) else "ไม่มีข้อมูล")
-        lines.add("สถานะ: " + result)
-        lines.add("")
-        lines.add("แอปอื่นในเครื่อง")
-        val apps = try { packageManager.getInstalledApplications(PackageManager.GET_META_DATA).filter { (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 }.sortedBy { packageManager.getApplicationLabel(it).toString().lowercase() } } catch (_: Exception) { emptyList() }
-        apps.forEach { appInfo ->
-            val label = try { packageManager.getApplicationLabel(appInfo).toString() } catch (_: Exception) { appInfo.packageName }
-            lines.add(label)
-            lines.add("ก่อนล้าง: ตรวจสอบไม่ได้")
-            lines.add("หลังล้าง: ตรวจสอบไม่ได้")
-            lines.add("ประหยัดได้: ยืนยันไม่ได้")
-            lines.add("สถานะ: Android ไม่เปิดเผยผลลัพธ์แยกรายแอป")
-            lines.add("")
+    private fun showCleanupReport() {
+        val entries = CleanupHistory.entries(this)
+        val message = if (entries.isEmpty()) "ยังไม่มีประวัติการล้างแคช" else entries.joinToString("\n\n--------------------\n\n")
+        val view = TextView(this).apply {
+            text = message + "\n\nหมายเหตุ: รายงานแสดงวันเวลา ประเภทการทำงาน และสถานะ ไม่แสดงขนาดแคชก่อน/หลัง เนื่องจาก Android ไม่เปิดเผยข้อมูลแคชส่วนตัวของแอปอื่น"
+            textSize = 14f
+            setPadding(24, 16, 24, 16)
         }
-        lines.add("หมายเหตุ: Android จำกัดการเข้าถึงแคชส่วนตัวของแอปอื่น จึงไม่สามารถอ่านขนาดก่อน/หลังแยกรายแอปได้")
-        val view = TextView(this).apply { text = lines.joinToString(10.toChar().toString()); textSize = 14f; setPadding(24, 16, 24, 16) }
-        AlertDialog.Builder(this).setTitle("รายงานการล้างแคช").setView(ScrollView(this).apply { addView(view) }).setPositiveButton("ปิด", null).show()
+        AlertDialog.Builder(this).setTitle("ประวัติการล้างแคช").setView(ScrollView(this).apply { addView(view) }).setPositiveButton("ปิด", null).show()
     }
+
     private fun cleanThroughTermux() {
         val termuxPackage = "com.termux"
         if (packageManager.getLaunchIntentForPackage(termuxPackage) == null) {
@@ -365,6 +377,7 @@ class MainActivity : android.app.Activity() {
         }
         try {
             startService(intent)
+            CleanupHistory.add(this, "ล้างโดยผู้ใช้งาน (Termux)", "ส่งคำสั่งแล้ว — รอผลยืนยันจาก Termux")
             status.text = "ส่งคำสั่งล้างแคชไปยัง Termux แล้ว\nตรวจสอบผลการทำงานใน Termux"
             Toast.makeText(this, "ส่งคำสั่งไปยัง Termux แล้ว", Toast.LENGTH_LONG).show()
         } catch (_: Exception) {
@@ -613,8 +626,16 @@ class DailyCacheWorker(context: Context, params: WorkerParameters) : Worker(cont
         val prefs = app.getSharedPreferences("cleanup_schedule", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("enabled", false)) return Result.success()
 
-        app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-        val shizukuResult = "ล้างแคชของแอปนี้และจัดการโฟลเดอร์ว่างที่ผู้ใช้เลือกเท่านั้น"
+        val cleanupStatus = try {
+            app.cacheDir.listFiles()?.forEach { file ->
+                if (!file.deleteRecursively()) throw IllegalStateException("ลบไฟล์แคชบางรายการไม่สำเร็จ")
+            }
+            "สำเร็จ"
+        } catch (e: Exception) {
+            "ไม่สำเร็จ: " + (e.message ?: "เกิดข้อผิดพลาด")
+        }
+        CleanupHistory.add(app, "ล้างแคชอัตโนมัติ", cleanupStatus)
+        val shizukuResult = "ล้างแคชของแอปนี้เท่านั้น • สถานะ: " + cleanupStatus
 
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = NotificationCompat.Builder(app, "cacheclean")
